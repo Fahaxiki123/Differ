@@ -26,23 +26,23 @@ public sealed class DiffOverviewCanvas : FrameworkElement
             new PropertyMetadata(null));
 
     public static readonly DependencyProperty UnchangedBrushProperty =
-        RegisterBrushProperty(nameof(UnchangedBrush));
+        RegisterMarkerBrushProperty(nameof(UnchangedBrush));
     public static readonly DependencyProperty AddedBrushProperty =
-        RegisterBrushProperty(nameof(AddedBrush));
+        RegisterMarkerBrushProperty(nameof(AddedBrush));
     public static readonly DependencyProperty DeletedBrushProperty =
-        RegisterBrushProperty(nameof(DeletedBrush));
+        RegisterMarkerBrushProperty(nameof(DeletedBrush));
     public static readonly DependencyProperty ModifiedBrushProperty =
-        RegisterBrushProperty(nameof(ModifiedBrush));
+        RegisterMarkerBrushProperty(nameof(ModifiedBrush));
     public static readonly DependencyProperty MovedBrushProperty =
-        RegisterBrushProperty(nameof(MovedBrush));
+        RegisterMarkerBrushProperty(nameof(MovedBrush));
     public static readonly DependencyProperty ConflictBrushProperty =
-        RegisterBrushProperty(nameof(ConflictBrush));
+        RegisterMarkerBrushProperty(nameof(ConflictBrush));
     public static readonly DependencyProperty UnsupportedBrushProperty =
-        RegisterBrushProperty(nameof(UnsupportedBrush));
+        RegisterMarkerBrushProperty(nameof(UnsupportedBrush));
     public static readonly DependencyProperty HoverBrushProperty =
-        RegisterBrushProperty(nameof(HoverBrush));
+        RegisterMarkerBrushProperty(nameof(HoverBrush));
     public static readonly DependencyProperty HoverPenBrushProperty =
-        RegisterBrushProperty(nameof(HoverPenBrush));
+        RegisterMarkerBrushProperty(nameof(HoverPenBrush));
 
     public static readonly DependencyProperty ViewportStartProperty = RegisterDoubleProperty(nameof(ViewportStart), 0);
     public static readonly DependencyProperty ViewportEndProperty = RegisterDoubleProperty(nameof(ViewportEnd), 1);
@@ -53,6 +53,9 @@ public sealed class DiffOverviewCanvas : FrameworkElement
     private const double NaturalRowPitch = 7;
     private OverviewBucket[] _buckets = [];
     private int _hoverBucketIndex = -1;
+    private DrawingGroup? _markersDrawing;
+    private double _markersWidth;
+    private double _markersContentHeight;
 
     public event EventHandler<OverviewPreviewEventArgs>? PreviewChanged;
     public event EventHandler<OverviewScrollEventArgs>? ScrollRequested;
@@ -178,43 +181,69 @@ public sealed class DiffOverviewCanvas : FrameworkElement
     {
         base.OnRender(drawingContext);
         drawingContext.DrawRectangle(Brushes.Transparent, null, new Rect(RenderSize));
-        if (_buckets.Length == 0 || ActualWidth <= 0 || ContentHeight <= 0)
+        var contentHeight = ContentHeight;
+        if (_buckets.Length == 0 || ActualWidth <= 0 || contentHeight <= 0)
         {
             return;
         }
 
         var start = double.IsFinite(ViewportStart) ? Math.Clamp(ViewportStart, 0, 1) : 0;
         var end = double.IsFinite(ViewportEnd) ? Math.Clamp(ViewportEnd, start, 1) : 1;
-        var viewportY = TopPadding + start * ContentHeight;
-        var viewportHeight = Math.Clamp((end - start) * ContentHeight, Math.Min(6, ContentHeight), ContentHeight);
+        var viewportY = TopPadding + start * contentHeight;
+        var viewportHeight = Math.Clamp((end - start) * contentHeight, Math.Min(6, contentHeight), contentHeight);
+        var clampedTop = Math.Min(viewportY, TopPadding + contentHeight - viewportHeight);
         drawingContext.DrawRoundedRectangle(ViewportBrush, null,
-            new Rect(1, Math.Min(viewportY, TopPadding + ContentHeight - viewportHeight), Math.Max(0, ActualWidth - 2), viewportHeight), 2, 2);
+            new Rect(1, clampedTop, Math.Max(0, ActualWidth - 2), viewportHeight), 2, 2);
         drawingContext.DrawRoundedRectangle(ViewportBorderBrush, null,
-            new Rect(Math.Max(0, ActualWidth - 2), Math.Min(viewportY, TopPadding + ContentHeight - viewportHeight), 1.5, viewportHeight), 1, 1);
+            new Rect(Math.Max(0, ActualWidth - 2), clampedTop, 1.5, viewportHeight), 1, 1);
 
-        var pitch = ContentHeight / _buckets.Length;
-        for (var index = 0; index < _buckets.Length; index++)
+        if (_markersDrawing is null || _markersWidth != ActualWidth || _markersContentHeight != contentHeight)
         {
-            var bucket = _buckets[index];
-            var y = TopPadding + (index + 0.5) * pitch;
-            if (index == _pressedBucketIndex)
-            {
-                drawingContext.DrawRoundedRectangle(HoverBrush, null,
-                    new Rect(1, y - Math.Max(3, pitch / 2), Math.Max(0, ActualWidth - 2), Math.Max(6, pitch)), 2, 2);
-            }
-
-            if (bucket.Row.Kind == DiffKind.Unchanged)
-            {
-                continue;
-            }
-
-            var distance = _hoverBucketIndex < 0 ? double.PositiveInfinity : Math.Abs(index - _hoverBucketIndex);
-            var emphasis = Math.Pow(Math.Max(0, 1 - distance / 5d), 2);
-            var width = Math.Min(6 + emphasis * 2, ActualWidth);
-            var thickness = Math.Min(Math.Max(1.5, pitch - 0.5), 2 + emphasis * 0.5);
-            drawingContext.DrawRoundedRectangle(GetBrush(bucket.Row.Kind), null,
-                new Rect((ActualWidth - width) / 2, y - thickness / 2, width, thickness), 1, 1);
+            _markersDrawing = BuildMarkersDrawing(ActualWidth, contentHeight);
+            _markersWidth = ActualWidth;
+            _markersContentHeight = contentHeight;
         }
+
+        drawingContext.DrawDrawing(_markersDrawing);
+    }
+
+    private DrawingGroup BuildMarkersDrawing(double width, double contentHeight)
+    {
+        var drawing = new DrawingGroup();
+        using (var context = drawing.Open())
+        {
+            var pitch = contentHeight / _buckets.Length;
+            for (var index = 0; index < _buckets.Length; index++)
+            {
+                var bucket = _buckets[index];
+                var y = TopPadding + (index + 0.5) * pitch;
+                if (index == _pressedBucketIndex)
+                {
+                    context.DrawRoundedRectangle(HoverBrush, null,
+                        new Rect(1, y - Math.Max(3, pitch / 2), Math.Max(0, width - 2), Math.Max(6, pitch)), 2, 2);
+                }
+
+                if (bucket.Row.Kind == DiffKind.Unchanged)
+                {
+                    continue;
+                }
+
+                var distance = _hoverBucketIndex < 0 ? double.PositiveInfinity : Math.Abs(index - _hoverBucketIndex);
+                var emphasis = Math.Pow(Math.Max(0, 1 - distance / 5d), 2);
+                var markerWidth = Math.Min(6 + emphasis * 2, width);
+                var thickness = Math.Min(Math.Max(1.5, pitch - 0.5), 2 + emphasis * 0.5);
+                context.DrawRoundedRectangle(GetBrush(bucket.Row.Kind), null,
+                    new Rect((width - markerWidth) / 2, y - thickness / 2, markerWidth, thickness), 1, 1);
+            }
+        }
+
+        drawing.Freeze();
+        return drawing;
+    }
+
+    private void InvalidateMarkersCache()
+    {
+        _markersDrawing = null;
     }
 
     protected override void OnMouseMove(MouseEventArgs e)
@@ -255,6 +284,7 @@ public sealed class DiffOverviewCanvas : FrameworkElement
         }
 
         _hoverBucketIndex = index;
+        InvalidateMarkersCache();
         InvalidateVisual();
         if (index < 0 || Rows is null)
         {
@@ -296,6 +326,7 @@ public sealed class DiffOverviewCanvas : FrameworkElement
     private void ClearHover()
     {
         _hoverBucketIndex = -1;
+        InvalidateMarkersCache();
         PreviewChanged?.Invoke(this, new OverviewPreviewEventArgs(null, string.Empty, string.Empty, 0, 0, 0));
         InvalidateVisual();
     }
@@ -344,6 +375,18 @@ public sealed class DiffOverviewCanvas : FrameworkElement
             new FrameworkPropertyMetadata(value, FrameworkPropertyMetadataOptions.AffectsRender));
     }
 
+    private static DependencyProperty RegisterMarkerBrushProperty(string name)
+    {
+        return DependencyProperty.Register(
+            name,
+            typeof(Brush),
+            typeof(DiffOverviewCanvas),
+            new FrameworkPropertyMetadata(
+                null,
+                FrameworkPropertyMetadataOptions.AffectsRender,
+                static (source, _) => ((DiffOverviewCanvas)source).InvalidateMarkersCache()));
+    }
+
     private static DependencyProperty RegisterBrushProperty(string name)
     {
         return DependencyProperty.Register(
@@ -368,6 +411,7 @@ public sealed class DiffOverviewCanvas : FrameworkElement
             Rows ?? [],
             Math.Max(1, (int)Math.Floor((ActualHeight - TopPadding * 2) / 3)));
         _pressedBucketIndex = -1;
+        InvalidateMarkersCache();
         ClearHover();
     }
 
@@ -461,6 +505,7 @@ public sealed class DiffOverviewCanvas : FrameworkElement
         }
 
         _pressedBucketIndex = bucketIndex;
+        InvalidateMarkersCache();
         InvalidateVisual();
         var bucket = _buckets[bucketIndex];
         var sourceRows = Rows;
@@ -489,6 +534,7 @@ public sealed class DiffOverviewCanvas : FrameworkElement
         }
 
         _pressedBucketIndex = -1;
+        InvalidateMarkersCache();
         InvalidateVisual();
     }
 

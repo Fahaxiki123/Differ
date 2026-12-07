@@ -122,6 +122,11 @@ internal static class WordFormattingExtractor
         {
             metadata["word.alignment"] = MapAlignment(alignment);
         }
+
+        if (properties.OutlineLevel?.Val?.Value is >= 0 and <= 8 and var outlineLevel)
+        {
+            metadata["word.outlineLevel"] = outlineLevel.ToString(CultureInfo.InvariantCulture);
+        }
     }
 
     private static void ApplyFirstRunProperties(
@@ -243,7 +248,8 @@ internal sealed class WordStyleCatalog
                 spacing?.Before?.Value,
                 spacing?.After?.Value,
                 spacing?.Line?.Value,
-                GetAlignmentToken(pPr?.Justification));
+                GetAlignmentToken(pPr?.Justification),
+                pPr?.OutlineLevel?.Val?.Value is >= 0 and <= 8 and var outlineLevel ? outlineLevel : null);
         }
 
         return new WordStyleCatalog(result);
@@ -254,6 +260,12 @@ internal sealed class WordStyleCatalog
         if (!TryResolve(styleId, out var style))
         {
             return;
+        }
+
+        SetIfNotEmpty(metadata, "word.styleName", style.Name);
+        if (style.OutlineLevel is { } outlineLevel)
+        {
+            metadata["word.outlineLevel"] = outlineLevel.ToString(CultureInfo.InvariantCulture);
         }
 
         SetIfNotEmpty(metadata, "word.fontSizeHalfPoints", style.FontSizeHalfPoints);
@@ -347,7 +359,8 @@ internal sealed record WordStyleInfo(
     string? BeforeTwips,
     string? AfterTwips,
     string? LineTwips,
-    string? Alignment)
+    string? Alignment,
+    int? OutlineLevel)
 {
     public static WordStyleInfo Merge(
         WordStyleInfo? parent,
@@ -367,7 +380,8 @@ internal sealed record WordStyleInfo(
             current.BeforeTwips ?? parent?.BeforeTwips,
             current.AfterTwips ?? parent?.AfterTwips,
             current.LineTwips ?? parent?.LineTwips,
-            current.Alignment ?? parent?.Alignment);
+            current.Alignment ?? parent?.Alignment,
+            current.OutlineLevel ?? parent?.OutlineLevel);
     }
 }
 

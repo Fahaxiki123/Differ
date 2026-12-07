@@ -1,5 +1,5 @@
+using System.Buffers;
 using System.Globalization;
-using System.Text;
 
 namespace Differ.Core.Algorithms;
 
@@ -14,9 +14,16 @@ public sealed record InlineDiffResult(
 
 public static class InlineTextDiffer
 {
+    private const int MaximumMyersDepth = 512;
+
+    private readonly record struct ComparisonToken(
+        int OriginalStart,
+        int OriginalLength,
+        bool IsCanonicalSpace);
+
     public static InlineDiffResult Compare(string? oldText, string? newText)
     {
-        return Compare(oldText, newText, ignoreWhitespace: false, ignoreCase: false);
+        return Compare(oldText, newText, WhitespaceComparisonMode.Exact, ignoreCase: false);
     }
 
     public static InlineDiffResult Compare(
@@ -25,37 +32,73 @@ public static class InlineTextDiffer
         bool ignoreWhitespace,
         bool ignoreCase)
     {
-        var originalOldElements = GetTextElements(oldText ?? string.Empty);
-        var originalNewElements = GetTextElements(newText ?? string.Empty);
-        var oldElements = ignoreWhitespace
-            ? originalOldElements.Where(element => !string.IsNullOrWhiteSpace(element)).ToList()
-            : originalOldElements;
-        var newElements = ignoreWhitespace
-            ? originalNewElements.Where(element => !string.IsNullOrWhiteSpace(element)).ToList()
-            : originalNewElements;
+        return Compare(
+            oldText,
+            newText,
+            ignoreWhitespace ? WhitespaceComparisonMode.IgnoreAll : WhitespaceComparisonMode.Exact,
+            ignoreCase);
+    }
+
+    public static InlineDiffResult Compare(
+        string? oldText,
+        string? newText,
+        WhitespaceComparisonMode whitespaceMode,
+        bool ignoreCase = false)
+    {
+        var left = oldText ?? string.Empty;
+        var right = newText ?? string.Empty;
         var comparison = ignoreCase ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
 
-        InlineDiffResult result;
-        if (oldElements.Count == 0 || newElements.Count == 0)
+        if (left.Length == 0 || right.Length == 0)
         {
-            result = new InlineDiffResult(
-                BuildSingleSegment(oldElements, isChanged: oldElements.Count > 0),
-                BuildSingleSegment(newElements, isChanged: newElements.Count > 0));
-        }
-        else
-        {
-            result = (long)(oldElements.Count + 1) * (newElements.Count + 1)
-                <= DiffPerformanceOptions.MaximumInlineMatrixCells
-                ? CompareWithLongestCommonSubsequence(oldElements, newElements, comparison)
-                : CompareWithAnchors(oldElements, newElements, comparison);
+            if (whitespaceMode == WhitespaceComparisonMode.Exact)
+            {
+                return new InlineDiffResult(
+                    left.Length == 0 ? [] : [new InlineDiffSegment(left, true)],
+                    right.Length == 0 ? [] : [new InlineDiffSegment(right, true)]);
+            }
+
+            var leftHasContent = !SemanticTextNormalizer.IsBlank(left);
+            var rightHasContent = !SemanticTextNormalizer.IsBlank(right);
+            return new InlineDiffResult(
+                left.Length == 0 ? [] : [new InlineDiffSegment(left, leftHasContent)],
+                right.Length == 0 ? [] : [new InlineDiffSegment(right, rightHasContent)]);
         }
 
-        return ignoreWhitespace
-            ? new InlineDiffResult(
-                RestoreIgnoredWhitespace(originalOldElements, result.OldSegments),
-                RestoreIgnoredWhitespace(originalNewElements, result.NewSegments))
-            { IsApproximate = result.IsApproximate }
-            : result;
+        if (string.Equals(left, right, comparison))
+        {
+            return new InlineDiffResult(
+                [new InlineDiffSegment(left, false)],
+                [new InlineDiffSegment(right, false)]);
+        }
+
+        var oldTokens = Tokenize(left, whitespaceMode);
+        var newTokens = Tokenize(right, whitespaceMode);
+
+        if (oldTokens.Count == 0 || newTokens.Count == 0)
+        {
+            return new InlineDiffResult(
+                BuildTextFromTokenFlags(left, oldTokens, oldTokens.Count == 0 ? null : CreateAllTrue(oldTokens.Count)),
+                BuildTextFromTokenFlags(right, newTokens, newTokens.Count == 0 ? null : CreateAllTrue(newTokens.Count)));
+        }
+
+        var oldChanged = new bool[oldTokens.Count];
+        var newChanged = new bool[newTokens.Count];
+        var approximate = DiffTokens(
+            left,
+            right,
+            oldTokens,
+            newTokens,
+            oldChanged,
+            newChanged,
+            comparison);
+
+        return new InlineDiffResult(
+            BuildTextFromTokenFlags(left, oldTokens, oldChanged),
+            BuildTextFromTokenFlags(right, newTokens, newChanged))
+        {
+            IsApproximate = approximate
+        };
     }
 
     /// <summary>
@@ -65,343 +108,647 @@ public static class InlineTextDiffer
     /// </summary>
     public static InlineDiffResult CompareHex(string? oldHex, string? newHex)
     {
-        return CompareWithLongestCommonSubsequence(
-            SplitHexTokens(oldHex),
-            SplitHexTokens(newHex));
-    }
-
-    private static List<string> SplitHexTokens(string? hex)
-    {
-        var tokens = new List<string>();
-        if (string.IsNullOrEmpty(hex))
+        var left = oldHex ?? string.Empty;
+        var right = newHex ?? string.Empty;
+        if (left.Length == 0 || right.Length == 0)
         {
-            return tokens;
+            return new InlineDiffResult(
+                left.Length == 0 ? [] : [new InlineDiffSegment(left, true)],
+                right.Length == 0 ? [] : [new InlineDiffSegment(right, true)]);
         }
 
+        var oldTokens = SplitHexTokens(left);
+        var newTokens = SplitHexTokens(right);
+        var oldChanged = new bool[oldTokens.Count];
+        var newChanged = new bool[newTokens.Count];
+        DiffTokens(left, right, oldTokens, newTokens, oldChanged, newChanged, StringComparison.Ordinal);
+
+        return new InlineDiffResult(
+            BuildTextFromTokenFlags(left, oldTokens, oldChanged),
+            BuildTextFromTokenFlags(right, newTokens, newChanged));
+    }
+
+    private static List<ComparisonToken> SplitHexTokens(string hex)
+    {
+        var tokens = new List<ComparisonToken>((hex.Length + 2) / 3);
         for (var index = 0; index < hex.Length; index += 3)
         {
-            tokens.Add(hex.Substring(index, Math.Min(3, hex.Length - index)));
+            tokens.Add(new ComparisonToken(index, Math.Min(3, hex.Length - index), IsCanonicalSpace: false));
         }
 
         return tokens;
     }
 
-    private static InlineDiffResult CompareWithLongestCommonSubsequence(
-        List<string> oldElements,
-        List<string> newElements,
-        StringComparison comparison = StringComparison.Ordinal)
+    private static List<ComparisonToken> Tokenize(string value, WhitespaceComparisonMode mode)
     {
-        var table = new int[oldElements.Count + 1, newElements.Count + 1];
-        for (var oldIndex = oldElements.Count - 1; oldIndex >= 0; oldIndex--)
+        if (mode == WhitespaceComparisonMode.Exact)
         {
-            for (var newIndex = newElements.Count - 1; newIndex >= 0; newIndex--)
+            var exact = new List<ComparisonToken>(value.Length);
+            var offset = 0;
+            while (offset < value.Length)
             {
-                table[oldIndex, newIndex] = string.Equals(
-                    oldElements[oldIndex],
-                    newElements[newIndex],
-                    comparison)
-                    ? table[oldIndex + 1, newIndex + 1] + 1
-                    : Math.Max(
-                        table[oldIndex + 1, newIndex],
-                        table[oldIndex, newIndex + 1]);
+                var length = NextGraphemeLength(value, offset);
+                exact.Add(new ComparisonToken(offset, length, IsCanonicalSpace: false));
+                offset += length;
             }
+
+            return exact;
         }
 
-        var oldSegments = new SegmentAccumulator();
-        var newSegments = new SegmentAccumulator();
-        var oldPosition = 0;
-        var newPosition = 0;
-        while (oldPosition < oldElements.Count
-            && newPosition < newElements.Count)
+        if (mode == WhitespaceComparisonMode.IgnoreAll)
         {
-            if (string.Equals(
-                oldElements[oldPosition],
-                newElements[newPosition],
-                comparison))
+            var filtered = new List<ComparisonToken>(value.Length);
+            var offset = 0;
+            while (offset < value.Length)
             {
-                oldSegments.Append(oldElements[oldPosition], isChanged: false);
-                newSegments.Append(newElements[newPosition], isChanged: false);
-                oldPosition++;
-                newPosition++;
+                var length = NextGraphemeLength(value, offset);
+                if (!IsWhitespaceOrIgnorableSlice(value, offset, length))
+                {
+                    filtered.Add(new ComparisonToken(offset, length, IsCanonicalSpace: false));
+                }
+
+                offset += length;
             }
-            else if (table[oldPosition + 1, newPosition]
-                >= table[oldPosition, newPosition + 1])
-            {
-                oldSegments.Append(oldElements[oldPosition], isChanged: true);
-                oldPosition++;
-            }
-            else
-            {
-                newSegments.Append(newElements[newPosition], isChanged: true);
-                newPosition++;
-            }
+
+            return filtered;
         }
 
-        while (oldPosition < oldElements.Count)
+        var semantic = new List<ComparisonToken>(value.Length);
+        var position = 0;
+        var pendingSpaceStart = -1;
+        var pendingSpaceEnd = -1;
+        var lastVisibleChar = '\0';
+        var hasVisible = false;
+
+        while (position < value.Length)
         {
-            oldSegments.Append(oldElements[oldPosition], isChanged: true);
-            oldPosition++;
+            var length = NextGraphemeLength(value, position);
+            if (IsIgnorableSlice(value, position, length))
+            {
+                position += length;
+                continue;
+            }
+
+            if (IsWhitespaceSlice(value, position, length))
+            {
+                if (hasVisible)
+                {
+                    if (pendingSpaceStart < 0)
+                    {
+                        pendingSpaceStart = position;
+                    }
+
+                    pendingSpaceEnd = position + length;
+                }
+
+                position += length;
+                continue;
+            }
+
+            var firstChar = value[position];
+            if (pendingSpaceStart >= 0)
+            {
+                if (length == 1
+                    && SemanticTextNormalizer.IsWordJoiningChar(lastVisibleChar)
+                    && SemanticTextNormalizer.IsWordJoiningChar(firstChar))
+                {
+                    semantic.Add(new ComparisonToken(
+                        pendingSpaceStart,
+                        pendingSpaceEnd - pendingSpaceStart,
+                        IsCanonicalSpace: true));
+                }
+
+                pendingSpaceStart = -1;
+                pendingSpaceEnd = -1;
+            }
+
+            semantic.Add(new ComparisonToken(position, length, IsCanonicalSpace: false));
+            lastVisibleChar = length == 1 ? firstChar : '\0';
+            hasVisible = true;
+            position += length;
         }
 
-        while (newPosition < newElements.Count)
-        {
-            newSegments.Append(newElements[newPosition], isChanged: true);
-            newPosition++;
-        }
-
-        return new InlineDiffResult(oldSegments.ToSegments(), newSegments.ToSegments());
+        return semantic;
     }
 
-    private static InlineDiffResult CompareWithAnchors(
-        List<string> oldElements,
-        List<string> newElements,
+    private static int NextGraphemeLength(string value, int offset)
+    {
+        var ch = value[offset];
+        if (ch < 0x80)
+        {
+            if (ch == '\r' && offset + 1 < value.Length && value[offset + 1] == '\n')
+            {
+                return 2;
+            }
+
+            if (offset + 1 >= value.Length || value[offset + 1] < 0x80)
+            {
+                return 1;
+            }
+        }
+
+        return StringInfo.GetNextTextElementLength(value.AsSpan(offset));
+    }
+
+    private static bool IsIgnorableSlice(string value, int start, int length)
+    {
+        for (var index = 0; index < length; index++)
+        {
+            if (!SemanticTextNormalizer.IsIgnorableFormattingChar(value[start + index]))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static bool IsWhitespaceSlice(string value, int start, int length)
+    {
+        for (var index = 0; index < length; index++)
+        {
+            if (!SemanticTextNormalizer.IsLayoutWhitespace(value[start + index]))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static bool IsWhitespaceOrIgnorableSlice(string value, int start, int length)
+    {
+        for (var index = 0; index < length; index++)
+        {
+            var ch = value[start + index];
+            if (!SemanticTextNormalizer.IsLayoutWhitespace(ch)
+                && !SemanticTextNormalizer.IsIgnorableFormattingChar(ch))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static bool DiffTokens(
+        string left,
+        string right,
+        List<ComparisonToken> oldTokens,
+        List<ComparisonToken> newTokens,
+        bool[] oldChanged,
+        bool[] newChanged,
         StringComparison comparison)
     {
-        var oldResult = new SegmentAccumulator();
-        var newResult = new SegmentAccumulator();
         var budget = DiffPerformanceOptions.MaximumInlineAnchorComparisons;
         var approximate = false;
-        CompareRange(0, oldElements.Count, 0, newElements.Count, 0);
-        return new InlineDiffResult(oldResult.ToSegments(), newResult.ToSegments()) { IsApproximate = approximate };
+        CompareRange(0, oldTokens.Count, 0, newTokens.Count, 0);
+        return approximate;
 
         void CompareRange(int oldStart, int oldCount, int newStart, int newCount, int depth)
         {
             var prefix = 0;
-            while (prefix < oldCount && prefix < newCount && Equal(oldStart + prefix, newStart + prefix)) prefix++;
-            Emit(oldStart, prefix, newStart, prefix, false);
-            oldStart += prefix; newStart += prefix; oldCount -= prefix; newCount -= prefix;
+            while (prefix < oldCount
+                && prefix < newCount
+                && TokensEqual(left, oldTokens[oldStart + prefix], right, newTokens[newStart + prefix], comparison))
+            {
+                prefix++;
+            }
+
+            oldStart += prefix;
+            newStart += prefix;
+            oldCount -= prefix;
+            newCount -= prefix;
+
             var suffix = 0;
-            while (suffix < oldCount && suffix < newCount
-                && Equal(oldStart + oldCount - suffix - 1, newStart + newCount - suffix - 1)) suffix++;
-            var leftCount = oldCount - suffix;
-            var rightCount = newCount - suffix;
-            if (leftCount == 0 || rightCount == 0)
+            while (suffix < oldCount
+                && suffix < newCount
+                && TokensEqual(
+                    left,
+                    oldTokens[oldStart + oldCount - suffix - 1],
+                    right,
+                    newTokens[newStart + newCount - suffix - 1],
+                    comparison))
             {
-                Emit(oldStart, leftCount, newStart, rightCount, true);
+                suffix++;
             }
-            else if ((long)(leftCount + 1) * (rightCount + 1) <= DiffPerformanceOptions.MaximumInlineMatrixCells)
+
+            oldCount -= suffix;
+            newCount -= suffix;
+
+            if (oldCount == 0 || newCount == 0)
             {
-                var local = CompareWithLongestCommonSubsequence(oldElements.GetRange(oldStart, leftCount),
-                    newElements.GetRange(newStart, rightCount), comparison);
-                foreach (var segment in local.OldSegments) oldResult.Append(segment.Text, segment.IsChanged);
-                foreach (var segment in local.NewSegments) newResult.Append(segment.Text, segment.IsChanged);
+                MarkChanged(oldChanged, oldStart, oldCount);
+                MarkChanged(newChanged, newStart, newCount);
+                return;
             }
-            else if (depth < 16 && FindAnchor(oldStart, leftCount, newStart, rightCount) is { } anchor)
+
+            // Fast exact Myers O((M+N)*D) path handles small-to-medium edit
+            // distances even on very long paragraphs in linear-like time.
+            var myersLimit = Math.Min(oldCount + newCount, MaximumMyersDepth);
+            if (TryMyersDiff(left, right, oldTokens, newTokens, oldStart, oldCount, newStart, newCount,
+                    oldChanged, newChanged, comparison, myersLimit))
+            {
+                return;
+            }
+
+            if ((long)(oldCount + 1) * (newCount + 1) <= DiffPerformanceOptions.MaximumInlineMatrixCells)
+            {
+                CompareWithLcs(left, right, oldTokens, newTokens, oldStart, oldCount, newStart, newCount,
+                    oldChanged, newChanged, comparison);
+                return;
+            }
+
+            if (depth < 16 && FindAnchor(oldStart, oldCount, newStart, newCount) is { } anchor)
             {
                 CompareRange(oldStart, anchor.Old - oldStart, newStart, anchor.New - newStart, depth + 1);
-                Emit(anchor.Old, anchor.Length, anchor.New, anchor.Length, false);
-                CompareRange(anchor.Old + anchor.Length, oldStart + leftCount - anchor.Old - anchor.Length,
-                    anchor.New + anchor.Length, newStart + rightCount - anchor.New - anchor.Length, depth + 1);
+                CompareRange(
+                    anchor.Old + anchor.Length,
+                    oldStart + oldCount - anchor.Old - anchor.Length,
+                    anchor.New + anchor.Length,
+                    newStart + newCount - anchor.New - anchor.Length,
+                    depth + 1);
+                return;
             }
-            else
-            {
-                approximate = true;
-                Emit(oldStart, leftCount, newStart, rightCount, true);
-            }
-            Emit(oldStart + leftCount, suffix, newStart + rightCount, suffix, false);
+
+            approximate = true;
+            MarkChanged(oldChanged, oldStart, oldCount);
+            MarkChanged(newChanged, newStart, newCount);
         }
 
         (int Old, int New, int Length)? FindAnchor(int oldStart, int oldCount, int newStart, int newCount)
         {
             const int width = 16;
-            if (Math.Min(oldCount, newCount) < width || budget <= 0) return null;
+            if (Math.Min(oldCount, newCount) < width || budget <= 0)
+            {
+                return null;
+            }
+
             var anchors = new Dictionary<int, int>();
-            var comparer = comparison == StringComparison.OrdinalIgnoreCase ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
             var stride = Math.Max(width, newCount / 4096);
             for (var offset = 0; offset <= newCount - width; offset += stride)
-                anchors.TryAdd(Hash(newElements, newStart + offset), newStart + offset);
+            {
+                anchors.TryAdd(HashWindow(right, newTokens, newStart + offset, width, comparison), newStart + offset);
+            }
+
             for (var oldIndex = oldStart; oldIndex <= oldStart + oldCount - width && budget > 0; oldIndex++)
             {
                 budget--;
-                if (!anchors.TryGetValue(Hash(oldElements, oldIndex), out var newIndex)) continue;
+                if (!anchors.TryGetValue(HashWindow(left, oldTokens, oldIndex, width, comparison), out var newIndex))
+                {
+                    continue;
+                }
+
                 var equal = true;
                 for (var index = 0; index < width; index++)
-                    if (!Equal(oldIndex + index, newIndex + index)) { equal = false; break; }
-                if (!equal) continue;
+                {
+                    if (!TokensEqual(left, oldTokens[oldIndex + index], right, newTokens[newIndex + index], comparison))
+                    {
+                        equal = false;
+                        break;
+                    }
+                }
+
+                if (!equal)
+                {
+                    continue;
+                }
+
                 var startOld = oldIndex;
                 var startNew = newIndex;
-                while (startOld > oldStart && startNew > newStart && Equal(startOld - 1, startNew - 1)) { startOld--; startNew--; }
+                while (startOld > oldStart
+                    && startNew > newStart
+                    && TokensEqual(left, oldTokens[startOld - 1], right, newTokens[startNew - 1], comparison))
+                {
+                    startOld--;
+                    startNew--;
+                }
+
                 var length = oldIndex - startOld + width;
-                while (startOld + length < oldStart + oldCount && startNew + length < newStart + newCount
-                    && Equal(startOld + length, startNew + length)) length++;
+                while (startOld + length < oldStart + oldCount
+                    && startNew + length < newStart + newCount
+                    && TokensEqual(left, oldTokens[startOld + length], right, newTokens[startNew + length], comparison))
+                {
+                    length++;
+                }
+
                 return (startOld, startNew, length);
             }
+
             return null;
-
-            int Hash(List<string> elements, int start)
-            {
-                var hash = 17;
-                for (var index = 0; index < width; index++) hash = unchecked(hash * 31 + comparer.GetHashCode(elements[start + index]));
-                return hash;
-            }
         }
+    }
 
-        bool Equal(int oldIndex, int newIndex) => string.Equals(oldElements[oldIndex], newElements[newIndex], comparison);
-
-        void Emit(int oldStart, int oldCount, int newStart, int newCount, bool changed)
+    private static bool TryMyersDiff(
+        string left,
+        string right,
+        List<ComparisonToken> oldTokens,
+        List<ComparisonToken> newTokens,
+        int oldStart,
+        int oldCount,
+        int newStart,
+        int newCount,
+        bool[] oldChanged,
+        bool[] newChanged,
+        StringComparison comparison,
+        int maxDepth)
+    {
+        var offset = maxDepth;
+        var vLength = (2 * maxDepth) + 1;
+        var v = ArrayPool<int>.Shared.Rent(vLength);
+        var trace = ArrayPool<int>.Shared.Rent((maxDepth + 1) * (maxDepth + 1));
+        try
         {
-            for (var index = 0; index < oldCount; index++) oldResult.Append(oldElements[oldStart + index], changed);
-            for (var index = 0; index < newCount; index++) newResult.Append(newElements[newStart + index], changed);
-        }
-    }
+            v[offset + 1] = 0;
+            for (var d = 0; d <= maxDepth; d++)
+            {
+                var traceBase = d * d;
+                for (var k = -d; k <= d; k += 2)
+                {
+                    int x;
+                    if (k == -d || (k != d && v[offset + k - 1] < v[offset + k + 1]))
+                    {
+                        x = v[offset + k + 1];
+                    }
+                    else
+                    {
+                        x = v[offset + k - 1] + 1;
+                    }
 
-    private static List<InlineDiffSegment> RestoreIgnoredWhitespace(
-        List<string> originalElements,
-        IReadOnlyList<InlineDiffSegment> significantSegments)
-    {
-        var accumulator = new SegmentAccumulator();
-        var segmentIndex = 0;
-        var offsetInSegment = 0;
-        foreach (var element in originalElements)
+                    var y = x - k;
+                    while (x < oldCount
+                        && y < newCount
+                        && TokensEqual(left, oldTokens[oldStart + x], right, newTokens[newStart + y], comparison))
+                    {
+                        x++;
+                        y++;
+                    }
+
+                    v[offset + k] = x;
+                    trace[traceBase + k + d] = x;
+
+                    if (x == oldCount && y == newCount)
+                    {
+                        BacktrackMyers(trace, d, oldStart, oldCount, newStart, newCount, oldChanged, newChanged);
+                        return true;
+                    }
+                }
+            }
+
+            return false;
+        }
+        finally
         {
-            if (string.IsNullOrWhiteSpace(element))
+            ArrayPool<int>.Shared.Return(v);
+            ArrayPool<int>.Shared.Return(trace);
+        }
+    }
+
+    private static void BacktrackMyers(
+        int[] trace,
+        int finalDepth,
+        int oldStart,
+        int oldCount,
+        int newStart,
+        int newCount,
+        bool[] oldChanged,
+        bool[] newChanged)
+    {
+        var x = oldCount;
+        var y = newCount;
+        for (var d = finalDepth; d > 0; d--)
+        {
+            var prevDepth = d - 1;
+            var prevBase = prevDepth * prevDepth;
+            var k = x - y;
+            int prevK;
+            if (k == -d || (k != d && trace[prevBase + (k - 1) + prevDepth] < trace[prevBase + (k + 1) + prevDepth]))
             {
-                accumulator.Append(element, isChanged: false);
-                continue;
+                prevK = k + 1;
+            }
+            else
+            {
+                prevK = k - 1;
             }
 
-            // The diff contains these same original graphemes with only whitespace
-            // omitted. Reinsert spacing without replacing case or splitting a
-            // Unicode text element; segment boundaries already follow graphemes.
-            var segment = significantSegments[segmentIndex];
-            accumulator.Append(element, segment.IsChanged);
-            offsetInSegment += element.Length;
-            if (offsetInSegment == segment.Text.Length)
+            var prevX = trace[prevBase + prevK + prevDepth];
+            var prevY = prevX - prevK;
+
+            if (prevK == k + 1)
             {
-                segmentIndex++;
-                offsetInSegment = 0;
+                // Insertion in newTokens at prevY
+                newChanged[newStart + prevY] = true;
             }
+            else
+            {
+                // Deletion from oldTokens at prevX
+                oldChanged[oldStart + prevX] = true;
+            }
+
+            x = prevX;
+            y = prevY;
+        }
+    }
+
+    private static void CompareWithLcs(
+        string left,
+        string right,
+        List<ComparisonToken> oldTokens,
+        List<ComparisonToken> newTokens,
+        int oldStart,
+        int oldCount,
+        int newStart,
+        int newCount,
+        bool[] oldChanged,
+        bool[] newChanged,
+        StringComparison comparison)
+    {
+        var stride = newCount + 1;
+        var tableSize = (oldCount + 1) * stride;
+        var table = ArrayPool<int>.Shared.Rent(tableSize);
+        try
+        {
+            Array.Clear(table, 0, tableSize);
+            for (var oldIndex = oldCount - 1; oldIndex >= 0; oldIndex--)
+            {
+                var rowOffset = oldIndex * stride;
+                var nextRowOffset = rowOffset + stride;
+                var oldToken = oldTokens[oldStart + oldIndex];
+                for (var newIndex = newCount - 1; newIndex >= 0; newIndex--)
+                {
+                    table[rowOffset + newIndex] = TokensEqual(
+                        left, oldToken, right, newTokens[newStart + newIndex], comparison)
+                        ? table[nextRowOffset + newIndex + 1] + 1
+                        : Math.Max(table[nextRowOffset + newIndex], table[rowOffset + newIndex + 1]);
+                }
+            }
+
+            var oldPosition = 0;
+            var newPosition = 0;
+            while (oldPosition < oldCount && newPosition < newCount)
+            {
+                if (TokensEqual(
+                    left, oldTokens[oldStart + oldPosition], right, newTokens[newStart + newPosition], comparison))
+                {
+                    oldPosition++;
+                    newPosition++;
+                }
+                else if (table[((oldPosition + 1) * stride) + newPosition]
+                    >= table[(oldPosition * stride) + newPosition + 1])
+                {
+                    oldChanged[oldStart + oldPosition] = true;
+                    oldPosition++;
+                }
+                else
+                {
+                    newChanged[newStart + newPosition] = true;
+                    newPosition++;
+                }
+            }
+
+            MarkChanged(oldChanged, oldStart + oldPosition, oldCount - oldPosition);
+            MarkChanged(newChanged, newStart + newPosition, newCount - newPosition);
+        }
+        finally
+        {
+            ArrayPool<int>.Shared.Return(table);
+        }
+    }
+
+    private static bool TokensEqual(
+        string left,
+        ComparisonToken leftToken,
+        string right,
+        ComparisonToken rightToken,
+        StringComparison comparison)
+    {
+        if (leftToken.IsCanonicalSpace || rightToken.IsCanonicalSpace)
+        {
+            return leftToken.IsCanonicalSpace && rightToken.IsCanonicalSpace;
         }
 
-        return accumulator.ToSegments();
+        return left.AsSpan(leftToken.OriginalStart, leftToken.OriginalLength)
+            .Equals(right.AsSpan(rightToken.OriginalStart, rightToken.OriginalLength), comparison);
     }
 
-    private static List<InlineDiffSegment> BuildEdgeSegments(
-        List<string> elements,
-        int prefixLength,
-        int suffixLength)
+    private static int HashWindow(
+        string text,
+        List<ComparisonToken> tokens,
+        int start,
+        int width,
+        StringComparison comparison)
     {
-        var result = new List<InlineDiffSegment>(3);
-        AppendRange(result, elements.Take(prefixLength), isChanged: false);
-        AppendRange(
-            result,
-            elements.Skip(prefixLength).Take(elements.Count - prefixLength - suffixLength),
-            isChanged: true);
-        AppendRange(
-            result,
-            elements.Skip(elements.Count - suffixLength),
-            isChanged: false);
-        return result;
+        var hash = 17;
+        for (var index = 0; index < width; index++)
+        {
+            var token = tokens[start + index];
+            var tokenHash = token.IsCanonicalSpace
+                ? 0x20_5A5A
+                : string.GetHashCode(text.AsSpan(token.OriginalStart, token.OriginalLength), comparison);
+            hash = unchecked((hash * 31) + tokenHash);
+        }
+
+        return hash;
     }
 
-    private static IReadOnlyList<InlineDiffSegment> BuildSingleSegment(
-        List<string> elements,
-        bool isChanged)
+    private static void MarkChanged(bool[] flags, int start, int count)
     {
-        if (elements.Count == 0)
+        if (count > 0)
+        {
+            Array.Fill(flags, true, start, count);
+        }
+    }
+
+    private static bool[] CreateAllTrue(int count)
+    {
+        var flags = new bool[count];
+        Array.Fill(flags, true);
+        return flags;
+    }
+
+    private static List<InlineDiffSegment> BuildTextFromTokenFlags(
+        string text,
+        List<ComparisonToken> tokens,
+        bool[]? changedFlags)
+    {
+        if (text.Length == 0)
         {
             return [];
         }
 
-        return [new InlineDiffSegment(string.Concat(elements), isChanged)];
-    }
-
-    private static List<string> GetTextElements(string value)
-    {
-        var result = new List<string>(value.Length);
-        var enumerator = StringInfo.GetTextElementEnumerator(value);
-        while (enumerator.MoveNext())
+        if (changedFlags is null || tokens.Count == 0)
         {
-            result.Add(enumerator.GetTextElement());
+            return [new InlineDiffSegment(text, false)];
         }
 
-        return result;
-    }
-
-    private static void AppendRange(
-        List<InlineDiffSegment> segments,
-        IEnumerable<string> elements,
-        bool isChanged)
-    {
-        var builder = new StringBuilder();
-        foreach (var element in elements)
+        var hasAnyChange = false;
+        for (var index = 0; index < changedFlags.Length; index++)
         {
-            builder.Append(element);
-        }
-
-        if (builder.Length > 0)
-        {
-            Append(segments, builder.ToString(), isChanged);
-        }
-    }
-
-    private static void Append(
-        List<InlineDiffSegment> segments,
-        string text,
-        bool isChanged)
-    {
-        if (string.IsNullOrEmpty(text))
-        {
-            return;
-        }
-
-        if (segments.Count > 0 && segments[^1].IsChanged == isChanged)
-        {
-            segments[^1] = segments[^1] with
+            if (changedFlags[index])
             {
-                Text = segments[^1].Text + text
-            };
-            return;
+                hasAnyChange = true;
+                break;
+            }
         }
 
-        segments.Add(new InlineDiffSegment(text, isChanged));
-    }
-
-    /// <summary>
-    /// Merges consecutive same-kind pieces into segments while backtracking.
-    /// The previous record-with replacement re-allocated the whole merged
-    /// string for every element, which degraded long changed runs to O(n²).
-    /// </summary>
-    private sealed class SegmentAccumulator
-    {
-        private readonly List<InlineDiffSegment> _segments = [];
-        private StringBuilder? _builder;
-        private bool _currentChanged;
-
-        public void Append(string text, bool isChanged)
+        if (!hasAnyChange)
         {
-            if (string.IsNullOrEmpty(text))
+            return [new InlineDiffSegment(text, false)];
+        }
+
+        var segments = new List<InlineDiffSegment>(8);
+        var cursor = 0;
+        var runStart = 0;
+        var runChanged = false;
+        var hasRun = false;
+
+        void EmitSlice(int sliceStart, int sliceLength, bool isChanged)
+        {
+            if (sliceLength <= 0)
             {
                 return;
             }
 
-            if (_builder is not null && _currentChanged == isChanged)
+            if (!hasRun)
             {
-                _builder.Append(text);
+                runStart = sliceStart;
+                runChanged = isChanged;
+                hasRun = true;
                 return;
             }
 
-            Flush();
-            _builder = new StringBuilder(text);
-            _currentChanged = isChanged;
-        }
-
-        public List<InlineDiffSegment> ToSegments()
-        {
-            Flush();
-            return _segments;
-        }
-
-        private void Flush()
-        {
-            if (_builder is not { Length: > 0 })
+            if (runChanged == isChanged)
             {
-                _builder = null;
                 return;
             }
 
-            _segments.Add(new InlineDiffSegment(_builder.ToString(), _currentChanged));
-            _builder = null;
+            segments.Add(new InlineDiffSegment(text.Substring(runStart, sliceStart - runStart), runChanged));
+            runStart = sliceStart;
+            runChanged = isChanged;
         }
+
+        for (var index = 0; index < tokens.Count; index++)
+        {
+            var token = tokens[index];
+            if (token.OriginalStart > cursor)
+            {
+                EmitSlice(cursor, token.OriginalStart - cursor, isChanged: false);
+            }
+
+            EmitSlice(token.OriginalStart, token.OriginalLength, changedFlags[index]);
+            cursor = token.OriginalStart + token.OriginalLength;
+        }
+
+        if (cursor < text.Length)
+        {
+            EmitSlice(cursor, text.Length - cursor, isChanged: false);
+        }
+
+        if (hasRun && text.Length > runStart)
+        {
+            segments.Add(new InlineDiffSegment(text[runStart..], runChanged));
+        }
+
+        return segments;
     }
 }

@@ -11,6 +11,10 @@ namespace Differ.App.Controls;
 public sealed class InlineDiffTextBlock : TextBlock
 {
     private bool _hasChangedInlines;
+    private bool _hasSegments;
+    private DiffKind _lastKind;
+    private string _lastPlainText = string.Empty;
+    private bool _suppressRebuild;
     public static readonly DependencyProperty DiffContentProperty = DependencyProperty.Register(
         nameof(DiffContent), typeof(InlineDiffContent), typeof(InlineDiffTextBlock),
         new FrameworkPropertyMetadata(null, FrameworkPropertyMetadataOptions.AffectsRender, OnVisualPropertyChanged));
@@ -57,7 +61,48 @@ public sealed class InlineDiffTextBlock : TextBlock
         DependencyObject dependencyObject,
         DependencyPropertyChangedEventArgs e)
     {
-        ((InlineDiffTextBlock)dependencyObject).RebuildInlines();
+        var control = (InlineDiffTextBlock)dependencyObject;
+        if (e.Property == SegmentsProperty)
+        {
+            control._hasSegments = e.NewValue is not null;
+        }
+        else if (e.Property == DiffKindProperty)
+        {
+            control._lastKind = (DiffKind)e.NewValue;
+        }
+
+        if (!control._suppressRebuild)
+        {
+            control.RebuildInlines();
+        }
+    }
+
+    internal void SetUnchangedPlainText(string value)
+    {
+        if (_hasSegments || _lastKind != DiffKind.Unchanged)
+        {
+            _suppressRebuild = true;
+            try
+            {
+                if (_hasSegments)
+                {
+                    ClearValue(SegmentsProperty);
+                    _hasSegments = false;
+                }
+
+                if (_lastKind != DiffKind.Unchanged)
+                {
+                    DiffKind = DiffKind.Unchanged;
+                    _lastKind = DiffKind.Unchanged;
+                }
+            }
+            finally
+            {
+                _suppressRebuild = false;
+            }
+        }
+
+        SetPlainText(value);
     }
 
     private void RebuildInlines()
@@ -76,7 +121,17 @@ public sealed class InlineDiffTextBlock : TextBlock
             return;
         }
 
-        if (!segments.Any(segment => segment.IsChanged))
+        var hasChanged = false;
+        for (var index = 0; index < segments.Count; index++)
+        {
+            if (segments[index].IsChanged)
+            {
+                hasChanged = true;
+                break;
+            }
+        }
+
+        if (!hasChanged)
         {
             SetPlainText(string.Concat(segments.Select(segment => segment.Text)));
             return;
@@ -84,6 +139,7 @@ public sealed class InlineDiffTextBlock : TextBlock
 
         Inlines.Clear();
         Text = string.Empty;
+        _lastPlainText = string.Empty;
         _hasChangedInlines = true;
         var kind = content?.Kind ?? DiffKind;
         foreach (var segment in segments)
@@ -106,8 +162,14 @@ public sealed class InlineDiffTextBlock : TextBlock
         {
             Inlines.Clear();
             _hasChangedInlines = false;
+            _lastPlainText = string.Empty;
+        }
+        else if (string.Equals(_lastPlainText, value, StringComparison.Ordinal))
+        {
+            return;
         }
 
+        _lastPlainText = value;
         Text = value;
     }
 }

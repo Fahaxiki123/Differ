@@ -230,11 +230,7 @@ public partial class SpreadsheetWorksheetDiffView
     private static int FirstChangedColumn(SpreadsheetRowViewModel row)
     {
         var count = Math.Min(row.BaseCells.Count, row.MineCells.Count);
-        for (var index = 0; index < count; index++)
-        {
-            if (row.BaseCells[index].HasDifference || row.MineCells[index].HasDifference) return index;
-        }
-        return count > 0 ? 0 : -1;
+        return count > 0 ? row.FindFirstChangedColumn() : -1;
     }
 
     private static string PreviewCellText(string value)

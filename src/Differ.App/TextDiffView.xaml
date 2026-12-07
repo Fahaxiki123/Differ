@@ -45,12 +45,12 @@
                 <Setter Property="BorderThickness" Value="0" />
                 <Setter Property="FocusVisualStyle" Value="{x:Null}" />
                 <Style.Triggers>
-                    <DataTrigger Binding="{Binding IsCollapsed}" Value="True">
+                    <DataTrigger Binding="{Binding IsCollapsed, Mode=OneTime}" Value="True">
                         <Setter Property="Template">
                             <Setter.Value>
                                 <ControlTemplate TargetType="DataGridRow">
-                                    <Button Command="{Binding ExpandCommand}"
-                                            Content="{Binding CollapsedLabel}"
+                                    <Button Command="{Binding ExpandCommand, Mode=OneTime}"
+                                            Content="{Binding CollapsedLabel, Mode=OneTime}"
                                             MinHeight="0"
                                             Background="{DynamicResource GutterBackgroundBrush}"
                                             Foreground="{DynamicResource MutedInkBrush}"
@@ -67,7 +67,7 @@
 
             <DataTemplate x:Key="BaseLineNumberTemplate">
                 <Grid Background="{DynamicResource GutterBackgroundBrush}"
-                      ToolTip="{Binding KindLabel}">
+                      ToolTip="{Binding KindLabel, Mode=OneTime}">
                     <Border x:Name="Marker"
                             Width="3"
                             HorizontalAlignment="Left"
@@ -78,26 +78,26 @@
                                Foreground="{DynamicResource GutterTextBrush}"
                                FontFamily="Cascadia Mono, Consolas"
                                FontSize="11"
-                               Text="{Binding OldLineNumberText}" />
+                               Text="{Binding OldLineNumberText, Mode=OneTime}" />
                     <Border x:Name="SelectionOutline" BorderThickness="1" BorderBrush="Transparent" IsHitTestVisible="False" />
                 </Grid>
                 <DataTemplate.Triggers>
                     <DataTrigger Binding="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=DataGridRow}}" Value="True">
                         <Setter TargetName="SelectionOutline" Property="BorderBrush" Value="{DynamicResource SelectionBorderBrush}" />
                     </DataTrigger>
-                    <DataTrigger Binding="{Binding Kind}"
+                    <DataTrigger Binding="{Binding Kind, Mode=OneTime}"
                                  Value="{x:Static models:DiffKind.Deleted}">
                         <Setter TargetName="Marker"
                                 Property="Background"
                                 Value="{DynamicResource Diff.Row.Deleted.Border}" />
                     </DataTrigger>
-                    <DataTrigger Binding="{Binding Kind}"
+                    <DataTrigger Binding="{Binding Kind, Mode=OneTime}"
                                  Value="{x:Static models:DiffKind.Modified}">
                         <Setter TargetName="Marker"
                                 Property="Background"
                                 Value="{DynamicResource Diff.Row.Deleted.Border}" />
                     </DataTrigger>
-                    <DataTrigger Binding="{Binding Kind}"
+                    <DataTrigger Binding="{Binding Kind, Mode=OneTime}"
                                  Value="{x:Static models:DiffKind.Added}">
                         <Setter TargetName="Marker"
                                 Property="Background"
@@ -108,7 +108,7 @@
 
             <DataTemplate x:Key="MineLineNumberTemplate">
                 <Grid Background="{DynamicResource GutterBackgroundBrush}"
-                      ToolTip="{Binding KindLabel}">
+                      ToolTip="{Binding KindLabel, Mode=OneTime}">
                     <Border x:Name="Marker"
                             Width="3"
                             HorizontalAlignment="Left"
@@ -119,26 +119,26 @@
                                Foreground="{DynamicResource GutterTextBrush}"
                                FontFamily="Cascadia Mono, Consolas"
                                FontSize="11"
-                               Text="{Binding NewLineNumberText}" />
+                               Text="{Binding NewLineNumberText, Mode=OneTime}" />
                     <Border x:Name="SelectionOutline" BorderThickness="1" BorderBrush="Transparent" IsHitTestVisible="False" />
                 </Grid>
                 <DataTemplate.Triggers>
                     <DataTrigger Binding="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=DataGridRow}}" Value="True">
                         <Setter TargetName="SelectionOutline" Property="BorderBrush" Value="{DynamicResource SelectionBorderBrush}" />
                     </DataTrigger>
-                    <DataTrigger Binding="{Binding Kind}"
+                    <DataTrigger Binding="{Binding Kind, Mode=OneTime}"
                                  Value="{x:Static models:DiffKind.Added}">
                         <Setter TargetName="Marker"
                                 Property="Background"
                                 Value="{DynamicResource Diff.Row.Added.Border}" />
                     </DataTrigger>
-                    <DataTrigger Binding="{Binding Kind}"
+                    <DataTrigger Binding="{Binding Kind, Mode=OneTime}"
                                  Value="{x:Static models:DiffKind.Modified}">
                         <Setter TargetName="Marker"
                                 Property="Background"
                                 Value="{DynamicResource Diff.Row.Deleted.Border}" />
                     </DataTrigger>
-                    <DataTrigger Binding="{Binding Kind}"
+                    <DataTrigger Binding="{Binding Kind, Mode=OneTime}"
                                  Value="{x:Static models:DiffKind.Deleted}">
                         <Setter TargetName="Marker"
                                 Property="Background"
@@ -155,28 +155,28 @@
                         ClipToBounds="True">
                     <controls:InlineDiffTextBlock
                         VerticalAlignment="Center"
-                        DiffKind="{Binding Kind}"
+                        DiffKind="{Binding Kind, Mode=OneTime}"
                         FontFamily="Cascadia Mono, Consolas, Microsoft YaHei UI"
                         FontSize="{StaticResource Ui.BodyFontSize}"
                         Foreground="{DynamicResource InkBrush}"
-                        Segments="{Binding OldSegments}"
+                        Segments="{Binding OldSegments, Mode=OneTime}"
                         TextWrapping="NoWrap"
-                        ToolTip="{Binding OldText}" />
+                        ToolTip="{Binding OldText, Mode=OneTime}" />
                 </Border>
                 <DataTemplate.Triggers>
-                    <DataTrigger Binding="{Binding Kind}"
+                    <DataTrigger Binding="{Binding Kind, Mode=OneTime}"
                                  Value="{x:Static models:DiffKind.Added}">
                         <Setter TargetName="Chrome"
                                 Property="Background"
                                 Value="{DynamicResource Diff.TextCell.Base.Added}" />
                     </DataTrigger>
-                    <DataTrigger Binding="{Binding Kind}"
+                    <DataTrigger Binding="{Binding Kind, Mode=OneTime}"
                                  Value="{x:Static models:DiffKind.Deleted}">
                         <Setter TargetName="Chrome"
                                 Property="Background"
                                 Value="{DynamicResource Diff.TextCell.Base.Deleted}" />
                     </DataTrigger>
-                    <DataTrigger Binding="{Binding Kind}"
+                    <DataTrigger Binding="{Binding Kind, Mode=OneTime}"
                                  Value="{x:Static models:DiffKind.Modified}">
                         <Setter TargetName="Chrome"
                                 Property="Background"
@@ -203,28 +203,28 @@
                         ClipToBounds="True">
                     <controls:InlineDiffTextBlock
                         VerticalAlignment="Center"
-                        DiffKind="{Binding Kind}"
+                        DiffKind="{Binding Kind, Mode=OneTime}"
                         FontFamily="Cascadia Mono, Consolas, Microsoft YaHei UI"
                         FontSize="{StaticResource Ui.BodyFontSize}"
                         Foreground="{DynamicResource InkBrush}"
-                        Segments="{Binding NewSegments}"
+                        Segments="{Binding NewSegments, Mode=OneTime}"
                         TextWrapping="NoWrap"
-                        ToolTip="{Binding NewText}" />
+                        ToolTip="{Binding NewText, Mode=OneTime}" />
                 </Border>
                 <DataTemplate.Triggers>
-                    <DataTrigger Binding="{Binding Kind}"
+                    <DataTrigger Binding="{Binding Kind, Mode=OneTime}"
                                  Value="{x:Static models:DiffKind.Added}">
                         <Setter TargetName="Chrome"
                                 Property="Background"
                                 Value="{DynamicResource Diff.TextCell.Mine.Added}" />
                     </DataTrigger>
-                    <DataTrigger Binding="{Binding Kind}"
+                    <DataTrigger Binding="{Binding Kind, Mode=OneTime}"
                                  Value="{x:Static models:DiffKind.Deleted}">
                         <Setter TargetName="Chrome"
                                 Property="Background"
                                 Value="{DynamicResource Diff.TextCell.Mine.Deleted}" />
                     </DataTrigger>
-                    <DataTrigger Binding="{Binding Kind}"
+                    <DataTrigger Binding="{Binding Kind, Mode=OneTime}"
                                  Value="{x:Static models:DiffKind.Modified}">
                         <Setter TargetName="Chrome"
                                 Property="Background"
@@ -242,8 +242,12 @@
             <RowDefinition Height="0" />
             <RowDefinition Height="{StaticResource Ui.DetailHeaderRowHeight}" MinHeight="{StaticResource Ui.DetailHeaderHeight}" />
         </Grid.RowDefinitions>
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="*" />
+            <ColumnDefinition Width="Auto" />
+        </Grid.ColumnDefinitions>
 
-        <Grid Grid.Row="0"  Background="{DynamicResource PaneHeaderBackgroundBrush}">
+        <Grid Grid.Row="0" Grid.Column="0" Background="{DynamicResource PaneHeaderBackgroundBrush}">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*" /><ColumnDefinition Width="1" /><ColumnDefinition Width="*" />
             </Grid.ColumnDefinitions>
@@ -281,8 +285,12 @@
             </Border>
             <Border Grid.Column="1" Background="{DynamicResource PaneSeparatorBrush}" />
         </Grid>
+        <Border Grid.Row="0" Grid.Column="1"
+                Background="{DynamicResource PaneHeaderBackgroundBrush}"
+                BorderBrush="{DynamicResource PaneHeaderBorderBrush}"
+                BorderThickness="0,0,0,1" />
 
-        <Grid Grid.Row="1">
+        <Grid Grid.Row="1" Grid.Column="0">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="1" />
@@ -309,8 +317,9 @@
                       ScrollViewer.CanContentScroll="True"
                       ScrollViewer.HorizontalScrollBarVisibility="Auto"
                       ScrollViewer.IsDeferredScrollingEnabled="False"
-                      ScrollViewer.VerticalScrollBarVisibility="Auto"
+                      ScrollViewer.VerticalScrollBarVisibility="Hidden"
                       VirtualizingPanel.IsVirtualizing="True"
+                      VirtualizingPanel.CacheLength="0"
                       VirtualizingPanel.VirtualizationMode="Recycling">
                 <DataGrid.Columns>
                     <DataGridTemplateColumn Width="52"
@@ -343,8 +352,9 @@
                       ScrollViewer.CanContentScroll="True"
                       ScrollViewer.HorizontalScrollBarVisibility="Auto"
                       ScrollViewer.IsDeferredScrollingEnabled="False"
-                      ScrollViewer.VerticalScrollBarVisibility="Auto"
+                      ScrollViewer.VerticalScrollBarVisibility="Hidden"
                       VirtualizingPanel.IsVirtualizing="True"
+                      VirtualizingPanel.CacheLength="0"
                       VirtualizingPanel.VirtualizationMode="Recycling">
                 <DataGrid.Columns>
                     <DataGridTemplateColumn Width="52"
@@ -356,7 +366,48 @@
             </DataGrid>
         </Grid>
 
-        <GridSplitter x:Name="DetailSplitter" Grid.Row="2"
+        <controls:ComparisonScrollRail x:Name="VerticalRail"
+                                       Grid.Row="1"
+                                       Grid.Column="1"
+                                       Visibility="Hidden"
+                                       HorizontalAlignment="Right"
+                                       UseLayoutRounding="False"
+                                       AutomationProperties.Name="{x:Static resources:Strings.OverviewLabel}"
+                                       FocusVisualStyle="{StaticResource Dui.KeyboardFocus}"
+                                       ReadingScale="{Binding DataContext.Preferences.ReadingScale, RelativeSource={RelativeSource AncestorType=Window}, FallbackValue=1}" />
+
+        <Popup x:Name="RailPreviewPopup" Placement="Left" PlacementTarget="{Binding ElementName=VerticalRail}"
+               HorizontalOffset="-5" AllowsTransparency="True" StaysOpen="True" IsHitTestVisible="False" Focusable="False">
+            <Grid Width="380" Margin="8">
+                <Border Background="{DynamicResource Diff.Overview.PreviewBrush}" CornerRadius="{StaticResource Ui.PopupCornerRadius}"
+                        Effect="{StaticResource FloatingPanelShadow}" />
+                <Border Background="{DynamicResource Diff.Overview.PreviewBrush}" BorderBrush="{DynamicResource Diff.Overview.PreviewBorderBrush}"
+                        Padding="{StaticResource Ui.PopupPadding}" CornerRadius="{StaticResource Ui.PopupCornerRadius}" BorderThickness="1">
+                    <StackPanel>
+                        <DockPanel Margin="0,0,0,8">
+                            <TextBlock x:Name="RailPreviewKind" DockPanel.Dock="Right" Foreground="{DynamicResource MutedInkBrush}" />
+                            <TextBlock x:Name="RailPreviewAddress" FontWeight="SemiBold" Foreground="{DynamicResource InkBrush}" TextTrimming="CharacterEllipsis" />
+                        </DockPanel>
+                        <Grid>
+                            <Grid.ColumnDefinitions><ColumnDefinition /><ColumnDefinition Width="14" /><ColumnDefinition /></Grid.ColumnDefinitions>
+                            <StackPanel>
+                                <TextBlock Text="{x:Static resources:Strings.OverviewBase}" FontWeight="SemiBold" Foreground="{DynamicResource BaseSideAccentBrush}" />
+                                <TextBlock x:Name="RailBasePreview" Margin="0,3,0,0" TextWrapping="Wrap" TextTrimming="CharacterEllipsis"
+                                           MaxHeight="70" Foreground="{DynamicResource InkBrush}" />
+                            </StackPanel>
+                            <Border Grid.Column="1" Width="1" Background="{DynamicResource Diff.Overview.PreviewBorderBrush}" />
+                            <StackPanel Grid.Column="2">
+                                <TextBlock Text="{x:Static resources:Strings.OverviewMine}" FontWeight="SemiBold" Foreground="{DynamicResource MineSideAccentBrush}" />
+                                <TextBlock x:Name="RailMinePreview" Margin="0,3,0,0" TextWrapping="Wrap" TextTrimming="CharacterEllipsis"
+                                           MaxHeight="70" Foreground="{DynamicResource InkBrush}" />
+                            </StackPanel>
+                        </Grid>
+                    </StackPanel>
+                </Border>
+            </Grid>
+        </Popup>
+
+        <GridSplitter x:Name="DetailSplitter" Grid.Row="2" Grid.ColumnSpan="2"
                       HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
                       Background="Transparent" Visibility="Collapsed"
                       ResizeDirection="Rows" ResizeBehavior="PreviousAndNext">
@@ -374,7 +425,7 @@
                 </ControlTemplate>
             </GridSplitter.Template>
         </GridSplitter>
-        <Grid Grid.Row="3" Background="{DynamicResource DetailBackgroundBrush}">
+        <Grid Grid.Row="3" Grid.ColumnSpan="2" Background="{DynamicResource DetailBackgroundBrush}">
             <Grid.RowDefinitions>
                 <RowDefinition Height="{StaticResource Ui.DetailHeaderRowHeight}" />
                 <RowDefinition Height="*" />

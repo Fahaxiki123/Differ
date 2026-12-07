@@ -1,6 +1,6 @@
 # GitHub 版本下载与发布
 
-当前正式版是 [Differ 0.21.20](https://github.com/Fahaxiki123/Differ/releases/tag/v0.21.20)（2026-11-19）。本次 GitHub Releases 只提供这一版；[Latest](https://github.com/Fahaxiki123/Differ/releases/latest) 指向稳定版，安装包、校验文件和源码入口统一维护在 [README](../README.md#下载)。
+当前正式版是 [Differ 0.22.0](https://github.com/Fahaxiki123/Differ/releases/tag/v0.22.0)（2026-12-07）。[Latest](https://github.com/Fahaxiki123/Differ/releases/latest) 指向最新稳定版，安装包、校验文件和源码入口统一维护在 [README](../README.md#下载)。
 
 正式安装包从对应源码提交构建；本地 `artifacts/publish/Differ-win-x64` 只保留一份当前程序。未经用户验收的功能可用 Preview 通道，不设为 Latest。发布不改变仓库可见性或访问权限。下文示例使用本次稳定版的版本号，哈希、提交号及验证记录应使用实际值。
 

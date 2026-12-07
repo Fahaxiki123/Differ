@@ -14,6 +14,9 @@ public enum WordDiffSide
 
 public sealed class WordInlineDiffTextBlock : TextBlock
 {
+    private bool _hasChangedInlines;
+    private string _lastPlainText = string.Empty;
+
     public static readonly DependencyProperty SegmentsProperty =
         DependencyProperty.Register(
             nameof(Segments),
@@ -72,29 +75,73 @@ public sealed class WordInlineDiffTextBlock : TextBlock
     private static void OnVisualPropertyChanged(DependencyObject dependencyObject, DependencyPropertyChangedEventArgs e)
     {
         var control = (WordInlineDiffTextBlock)dependencyObject;
-        foreach (var run in control.Inlines.OfType<Run>())
-            if (run.Tag is true) control.ApplyChangedStyle(run);
+        if (!control._hasChangedInlines)
+        {
+            return;
+        }
+
+        for (var inline = control.Inlines.FirstInline; inline is not null; inline = inline.NextInline)
+        {
+            if (inline is Run { Tag: true } run)
+            {
+                control.ApplyChangedStyle(run);
+            }
+        }
     }
 
     private void RebuildInlines()
     {
-        Inlines.Clear();
-        Text = string.Empty;
         if (Segments is not IReadOnlyList<InlineDiffSegment> segments
             || segments.Count == 0)
         {
+            SetPlainText(string.Empty);
             return;
         }
 
-        if (!segments.Any(segment => segment.IsChanged))
+        if (segments.Count == 1 && !segments[0].IsChanged)
         {
-            Text = string.Concat(segments.Select(segment => segment.Text));
+            SetPlainText(segments[0].Text);
             return;
         }
 
+        var hasChanged = false;
+        for (var index = 0; index < segments.Count; index++)
+        {
+            if (segments[index].IsChanged)
+            {
+                hasChanged = true;
+                break;
+            }
+        }
+
+        if (!hasChanged)
+        {
+            var totalLength = 0;
+            for (var index = 0; index < segments.Count; index++)
+            {
+                totalLength += segments[index].Text.Length;
+            }
+
+            SetPlainText(string.Create(totalLength, segments, static (span, items) =>
+            {
+                var offset = 0;
+                for (var index = 0; index < items.Count; index++)
+                {
+                    var text = items[index].Text;
+                    text.AsSpan().CopyTo(span.Slice(offset, text.Length));
+                    offset += text.Length;
+                }
+            }));
+            return;
+        }
+
+        Inlines.Clear();
+        Text = string.Empty;
+        _lastPlainText = string.Empty;
+        _hasChangedInlines = true;
         foreach (var segment in segments)
         {
-            var run = new Run(segment.Text) { Tag = segment.IsChanged };
+            var run = new Run(FormatVisibleDiffText(segment)) { Tag = segment.IsChanged };
             if (segment.IsChanged)
             {
                 ApplyChangedStyle(run);
@@ -104,19 +151,63 @@ public sealed class WordInlineDiffTextBlock : TextBlock
         }
     }
 
+    private void SetPlainText(string value)
+    {
+        // Accessing Inlines forces WPF to allocate a rich TextContainer even
+        // when empty. Unchanged Word paragraphs stay on the plain Text path.
+        if (_hasChangedInlines)
+        {
+            Inlines.Clear();
+            _hasChangedInlines = false;
+            _lastPlainText = string.Empty;
+        }
+        else if (string.Equals(_lastPlainText, value, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        _lastPlainText = value;
+        Text = value;
+    }
+
+    internal static string GetChangedForegroundKey(DiffKind diffKind, WordDiffSide side) => diffKind switch
+    {
+        DiffKind.Added => "Diff.Inline.WordAdded.Brush",
+        DiffKind.Deleted => "Diff.Inline.Deleted.Brush",
+        DiffKind.Moved => "Diff.Inline.Moved.Brush",
+        DiffKind.Conflict => "Diff.Inline.Conflict.Brush",
+        _ => side == WordDiffSide.Base
+            ? "Diff.Inline.Deleted.Brush"
+            : "Diff.Inline.WordAdded.Brush"
+    };
+
+    internal static string FormatVisibleDiffText(InlineDiffSegment segment)
+    {
+        if (!segment.IsChanged || segment.Text.Length == 0 || !SemanticTextNormalizer.IsBlank(segment.Text))
+        {
+            return segment.Text;
+        }
+
+        // Make changed whitespace-only runs (e.g. strict whitespace mode or
+        // broken English word boundaries) visible without adding a second layer.
+        var chars = new char[segment.Text.Length];
+        for (var index = 0; index < segment.Text.Length; index++)
+        {
+            chars[index] = segment.Text[index] switch
+            {
+                '\n' => '↵',
+                '\r' => '↵',
+                '\t' => '→',
+                _ => '·'
+            };
+        }
+
+        return new string(chars);
+    }
+
     private void ApplyChangedStyle(Run run)
     {
         run.FontWeight = FontWeights.SemiBold;
-        var resourceKey = DiffKind switch
-        {
-            DiffKind.Added => "Diff.Inline.WordAdded.Brush",
-            DiffKind.Deleted => "Diff.Inline.Deleted.Brush",
-            DiffKind.Moved => "Diff.Inline.Moved.Brush",
-            DiffKind.Conflict => "Diff.Inline.Conflict.Brush",
-            _ => Side == WordDiffSide.Base
-                ? "Diff.Inline.Deleted.Brush"
-                : "Diff.Inline.WordAdded.Brush"
-        };
-        run.SetResourceReference(TextElement.ForegroundProperty, resourceKey);
+        run.SetResourceReference(TextElement.ForegroundProperty, GetChangedForegroundKey(DiffKind, Side));
     }
 }

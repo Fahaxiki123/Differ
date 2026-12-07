@@ -565,10 +565,20 @@ public sealed partial class DiffWindowViewModel : ObservableObject, IDisposable
         var selectedTextStableId = SelectedTextRow?.StableId;
         ApplyTextProjection();
 
-        SelectedDiffRow = selectedStableId is null
-            ? DiffRows.FirstOrDefault(row => row.Kind != DiffKind.Unchanged)
-            : DiffRows.FirstOrDefault(row => row.StableId == selectedStableId)
-                ?? DiffRows.FirstOrDefault(row => row.Kind != DiffKind.Unchanged);
+        if (!IsSpreadsheetView)
+        {
+            SelectedDiffRow = selectedStableId is null
+                ? DiffRows.FirstOrDefault(row => row.Kind != DiffKind.Unchanged)
+                : DiffRows.FirstOrDefault(row => row.StableId == selectedStableId)
+                    ?? DiffRows.FirstOrDefault(row => row.Kind != DiffKind.Unchanged);
+        }
+        else
+        {
+            SelectedDiffRow = selectedStableId is null
+                ? _allChangedRows.FirstOrDefault()
+                : _allChangedRows.FirstOrDefault(row => row.StableId == selectedStableId)
+                    ?? _allChangedRows.FirstOrDefault();
+        }
 
         SelectedTextRow = selectedTextStableId is null
             ? TextRows.FirstOrDefault(row => row.Kind != DiffKind.Unchanged)

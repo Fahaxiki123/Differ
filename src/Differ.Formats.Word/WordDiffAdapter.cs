@@ -40,13 +40,12 @@ public sealed class WordDiffAdapter : IFileDiffAdapter
     {
         try
         {
-            var oldDocument = await ExtractAsync(request.BaseFilePath, cancellationToken)
-                .ConfigureAwait(false);
-            var newDocument = await ExtractAsync(request.CurrentFilePath, cancellationToken)
-                .ConfigureAwait(false);
+            var oldTask = ExtractAsync(request.BaseFilePath, cancellationToken);
+            var newTask = ExtractAsync(request.CurrentFilePath, cancellationToken);
+            await Task.WhenAll(oldTask, newTask).ConfigureAwait(false);
 
             cancellationToken.ThrowIfCancellationRequested();
-            return WordBlockComparer.BuildDocument(request, oldDocument, newDocument, cancellationToken);
+            return WordBlockComparer.BuildDocument(request, oldTask.Result, newTask.Result, cancellationToken);
         }
         catch (OpenXmlPackageException exception)
         {
@@ -88,6 +87,8 @@ public sealed class WordDiffAdapter : IFileDiffAdapter
                     mainPart.NumberingDefinitionsPart?.Numbering);
                 var numberingState = new Dictionary<(int NumberId, int Level), int>();
                 var unsupportedBlocks = 0;
+                var insertedCount = 0;
+                var deletedCount = 0;
 
                 if (wordDocument.Body is { } body)
                 {
@@ -103,6 +104,8 @@ public sealed class WordDiffAdapter : IFileDiffAdapter
                         ref paragraphIndex,
                         ref tableIndex,
                         ref unsupportedBlocks,
+                        ref insertedCount,
+                        ref deletedCount,
                         cancellationToken);
                 }
 
@@ -125,6 +128,8 @@ public sealed class WordDiffAdapter : IFileDiffAdapter
                             ref paragraphIndex,
                             ref tableIndex,
                             ref unsupportedBlocks,
+                            ref insertedCount,
+                            ref deletedCount,
                             cancellationToken);
                     }
                 }
@@ -148,6 +153,8 @@ public sealed class WordDiffAdapter : IFileDiffAdapter
                             ref paragraphIndex,
                             ref tableIndex,
                             ref unsupportedBlocks,
+                            ref insertedCount,
+                            ref deletedCount,
                             cancellationToken);
                     }
                 }
@@ -162,8 +169,6 @@ public sealed class WordDiffAdapter : IFileDiffAdapter
 
                 ExtractImages(mainPart, blocks, cancellationToken);
 
-                var insertedCount = wordDocument.Descendants<InsertedRun>().Count();
-                var deletedCount = wordDocument.Descendants<DeletedRun>().Count();
                 if (insertedCount > 0 || deletedCount > 0)
                 {
                     warnings.Add(string.Format(
@@ -188,6 +193,8 @@ public sealed class WordDiffAdapter : IFileDiffAdapter
         ref int paragraphIndex,
         ref int tableIndex,
         ref int unsupportedBlocks,
+        ref int insertedCount,
+        ref int deletedCount,
         CancellationToken cancellationToken)
     {
         foreach (var child in container.ChildElements)
@@ -197,9 +204,11 @@ public sealed class WordDiffAdapter : IFileDiffAdapter
             {
                 case Paragraph paragraph:
                     paragraphIndex++;
-                    var text = ExtractFinalText(paragraph);
+                    var text = ExtractFinalText(paragraph, ref insertedCount, ref deletedCount);
                     var style = paragraph.ParagraphProperties?.ParagraphStyleId?.Val?.Value;
-                    if (!string.IsNullOrEmpty(text) || !string.IsNullOrEmpty(style))
+                    // Pure empty or whitespace-only spacer paragraphs carry no
+                    // semantic content; ignore them even when they carry a style.
+                    if (!SemanticTextNormalizer.IsBlank(text))
                     {
                         var metadata = WordFormattingExtractor.BuildParagraphMetadata(
                             paragraph,
@@ -229,6 +238,8 @@ public sealed class WordDiffAdapter : IFileDiffAdapter
                         numbering,
                         numberingState,
                         ref unsupportedBlocks,
+                        ref insertedCount,
+                        ref deletedCount,
                         cancellationToken);
                     break;
 
@@ -248,6 +259,8 @@ public sealed class WordDiffAdapter : IFileDiffAdapter
                             ref paragraphIndex,
                             ref tableIndex,
                             ref unsupportedBlocks,
+                            ref insertedCount,
+                            ref deletedCount,
                             cancellationToken);
                     }
 
@@ -271,6 +284,8 @@ public sealed class WordDiffAdapter : IFileDiffAdapter
         WordNumberingCatalog numbering,
         Dictionary<(int NumberId, int Level), int> numberingState,
         ref int unsupportedBlocks,
+        ref int insertedCount,
+        ref int deletedCount,
         CancellationToken cancellationToken)
     {
         var rowIndex = 0;
@@ -300,7 +315,7 @@ public sealed class WordDiffAdapter : IFileDiffAdapter
                 var nestedStructure = new List<string>();
                 ExtractCellContent(
                     cell, content, nestedStructure, styles, numbering, numberingState,
-                    ref unsupportedBlocks, cancellationToken);
+                    ref unsupportedBlocks, ref insertedCount, ref deletedCount, cancellationToken);
                 var text = string.Join("\n", content);
                 var metadata = WordFormattingExtractor.BuildTableCellMetadata(
                     cell,
@@ -359,6 +374,8 @@ public sealed class WordDiffAdapter : IFileDiffAdapter
         WordNumberingCatalog numbering,
         Dictionary<(int NumberId, int Level), int> numberingState,
         ref int unsupportedBlocks,
+        ref int insertedCount,
+        ref int deletedCount,
         CancellationToken cancellationToken)
     {
         foreach (var child in container.ChildElements)
@@ -367,12 +384,16 @@ public sealed class WordDiffAdapter : IFileDiffAdapter
             switch (child)
             {
                 case Paragraph paragraph:
-                    content.Add(ExtractFinalText(paragraph));
+                    var paragraphText = ExtractFinalText(paragraph, ref insertedCount, ref deletedCount);
+                    if (!SemanticTextNormalizer.IsBlank(paragraphText) || content.Count == 0)
+                    {
+                        content.Add(paragraphText);
+                    }
                     break;
                 case Table nestedTable:
                     var nestedBlocks = new List<WordBlock>();
                     ExtractTable(nestedTable, "nested", nestedBlocks, styles, numbering,
-                        numberingState, ref unsupportedBlocks, cancellationToken);
+                        numberingState, ref unsupportedBlocks, ref insertedCount, ref deletedCount, cancellationToken);
                     content.AddRange(nestedBlocks.Select(block => block.Text));
                     // Keep topology separate from display text: equal words in a
                     // differently shaped nested table are still a structural edit.
@@ -382,7 +403,7 @@ public sealed class WordDiffAdapter : IFileDiffAdapter
                     break;
                 case SdtBlock sdt when sdt.SdtContentBlock is { } wrapped:
                     ExtractCellContent(wrapped, content, nestedStructure, styles, numbering,
-                        numberingState, ref unsupportedBlocks, cancellationToken);
+                        numberingState, ref unsupportedBlocks, ref insertedCount, ref deletedCount, cancellationToken);
                     break;
                 case TableCellProperties:
                     break;
@@ -447,32 +468,78 @@ public sealed class WordDiffAdapter : IFileDiffAdapter
         }
     }
 
-    private static string ExtractFinalText(OpenXmlElement element)
+    private static string ExtractFinalText(
+        OpenXmlElement element,
+        ref int insertedCount,
+        ref int deletedCount)
     {
-        var builder = new System.Text.StringBuilder();
-        foreach (var child in element.Descendants())
+        var builder = new StringBuilder();
+        AppendElementText(element, builder, ref insertedCount, ref deletedCount);
+        return builder.ToString();
+    }
+
+    private static void AppendElementText(
+        OpenXmlElement container,
+        StringBuilder builder,
+        ref int insertedCount,
+        ref int deletedCount)
+    {
+        foreach (var child in container.ChildElements)
         {
+            switch (child)
+            {
+                case Text text:
+                    builder.Append(text.Text);
+                    continue;
+                case Run:
+                    AppendElementText(child, builder, ref insertedCount, ref deletedCount);
+                    continue;
+                case ParagraphProperties:
+                case RunProperties:
+                    continue;
+                case DeletedRun:
+                    deletedCount++;
+                    continue;
+                case InsertedRun:
+                    insertedCount++;
+                    AppendElementText(child, builder, ref insertedCount, ref deletedCount);
+                    continue;
+                case Break pageOrLineBreak:
+                    if (pageOrLineBreak.Type?.Value is null || pageOrLineBreak.Type.Value == BreakValues.TextWrapping)
+                    {
+                        builder.Append('\n');
+                    }
+                    continue;
+            }
+
             switch (child.LocalName)
             {
-                case "t":
-                    builder.Append(((Text)child).Text);
-                    break;
+                case "Fallback":
+                case "instrText":
+                case "delText":
+                case "fldData":
+                case "pPr":
+                case "rPr":
+                    continue;
                 case "tab":
                     builder.Append('\t');
-                    break;
-                case "br":
+                    continue;
                 case "cr":
                     builder.Append('\n');
-                    break;
+                    continue;
                 case "noBreakHyphen":
                     builder.Append('\u2011');
-                    break;
+                    continue;
                 case "softHyphen":
                     builder.Append('\u00ad');
+                    continue;
+                default:
+                    if (child.HasChildren)
+                    {
+                        AppendElementText(child, builder, ref insertedCount, ref deletedCount);
+                    }
                     break;
             }
         }
-
-        return builder.ToString();
     }
 }

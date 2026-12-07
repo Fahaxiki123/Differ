@@ -1,12 +1,13 @@
 # 当前项目状态
 
-更新日期：2026-11-19。下方历史记录保留各自版本及当时的验证范围。
+更新日期：2026-12-07。下方历史记录保留各自版本及当时的验证范围。
 
 ## 从哪里继续
 
-- 当前正式版 **0.21.20** 是 GitHub [Latest](https://github.com/Fahaxiki123/Differ/releases/latest)。[Windows x64 安装包](https://github.com/Fahaxiki123/Differ/releases/download/v0.21.20/Differ-0.21.20-win-x64-Setup.exe) · [SHA-256](https://github.com/Fahaxiki123/Differ/releases/download/v0.21.20/Differ-0.21.20-win-x64-Setup.exe.sha256) · [版本说明](https://github.com/Fahaxiki123/Differ/releases/tag/v0.21.20) · [对应源码](https://github.com/Fahaxiki123/Differ/tree/v0.21.20)。
-- 默认分支 `main` 包含 0.21.20 修复。日常开发继续使用 `codex/ui-system-phase1`；复现发布包请检出 `v0.21.20`，不要只凭分支名判断版本。隔离开发预览由仓库根目录的 `打开开发版.cmd` 启动，依赖项目外的预览文件。新检出按 [构建说明](BUILDING.md) 准备环境。
-- Word 选字或显示首行／悬挂缩进段落时，普通字随亮暗主题换色；红绿差异词仍使用各自的颜色，保留原换色动画。三条回归用例在修复前均失败、修复后均通过。工作区 Release 全量复跑 716 通过、0 失败、2 条前台专项未启用。
+- 当前正式版 **0.22.0** 是 GitHub [Latest](https://github.com/Fahaxiki123/Differ/releases/latest)。[Windows x64 安装包](https://github.com/Fahaxiki123/Differ/releases/download/v0.22.0/Differ-0.22.0-win-x64-Setup.exe) · [SHA-256](https://github.com/Fahaxiki123/Differ/releases/download/v0.22.0/Differ-0.22.0-win-x64-Setup.exe.sha256) · [版本说明](https://github.com/Fahaxiki123/Differ/releases/tag/v0.22.0) · [对应源码](https://github.com/Fahaxiki123/Differ/tree/v0.22.0)。
+- 默认分支 `main` 与开发分支 `codex/ui-system-phase1` 同步包含 0.22.0 全部改动；复现发布包请检出 `v0.22.0`。
+- 本版本累计交付：大 Word / 大 Excel 解析与上下拖动性能优化、Word 语义空白/标题兼容去噪、Excel 空白残留单元格与空白列误报修复、全部双栏视图统一 16 DIP 差异导航轨、`WindowChrome` 最大化四边溢出修复，以及基于公开 GitHub Releases（含 SHA-256 校验与 NSIS 原生 `/WAITPID` & `/RELAUNCH` 原地静默升级）的软件内检查更新能力。工作区 Release 非 WebView2 全量测试 703/703 通过、0 失败；10 组依赖 WebView2 宿主环境的测试类未在自动化沙箱内运行。
+- 历史稳定版 0.21.20（2026-11-19）记录：Word 选字或显示首行／悬挂缩进段落时，普通字随亮暗主题换色；红绿差异词仍使用各自的颜色，保留原换色动画。三条回归用例在修复前均失败、修复后均通过。工作区 Release 全量复跑 716 通过、0 失败、2 条前台专项未启用。
 - 本机从 0.21.19 原地升级到 0.21.20 后，安装目录、TortoiseSVN 绑定与偏好不变。用户已从 SVN 入口打开 Word 差异，确认选字、亮暗切换正常。安装包固定输出在 `artifacts/installers/Differ-Setup.exe`；本机升级核验和界面对照记录在 `D:\项目归档\Differ\2026-11-19-word-foreground`。
 
 - 日常 SVN 使用本机现有安装。当前仓库的分支同步只更新源码，安装与 Diff/Merge 绑定独立保留。

@@ -101,6 +101,7 @@ public partial class App : Application, IDisposable
         services.AddSingleton<DiffCoordinator>();
         services.AddSingleton<ComparisonLoadScheduler>();
         services.AddSingleton<UserPreferencesService>();
+        services.AddSingleton<IAppUpdateService, GitHubAppUpdateService>();
         services.AddSingleton(
             new ExternalDiffSessionStore(
                 Path.Combine(AppRuntimeProfile.DataRoot, "Sessions")));
@@ -108,6 +109,8 @@ public partial class App : Application, IDisposable
         _serviceProvider = services.BuildServiceProvider();
         _serviceProvider.GetRequiredService<IThemeService>().InitializeFromSystem();
         await _serviceProvider.GetRequiredService<UserPreferencesService>().LoadAsync();
+        var updateService = _serviceProvider.GetRequiredService<IAppUpdateService>();
+        _ = Task.Run(updateService.CleanupStaleDownloads);
         if (ExternalMergeArguments.IsMergeInvocation(e.Args))
         {
             var mergeArguments = ExternalMergeArguments.Parse(e.Args);
@@ -304,7 +307,8 @@ public partial class App : Application, IDisposable
         var window = new DiffWindow(
             _comparisonWorkspace,
             provider.GetRequiredService<IThemeService>(),
-            persistWindowLayout: true);
+            persistWindowLayout: true,
+            updateService: provider.GetRequiredService<IAppUpdateService>());
         MainWindow = window;
         _instanceCoordinator.StartListening(ReceiveForwardedSessionAsync);
         _comparisonWorkspace.AddSession(firstSession);
@@ -386,7 +390,8 @@ public partial class App : Application, IDisposable
             startupError);
         var window = new MainWindow(
             viewModel,
-            provider.GetRequiredService<IThemeService>());
+            provider.GetRequiredService<IThemeService>(),
+            provider.GetRequiredService<IAppUpdateService>());
         MainWindow = window;
         ShutdownMode = ShutdownMode.OnLastWindowClose;
         window.Show();

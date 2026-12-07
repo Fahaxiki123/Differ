@@ -213,6 +213,133 @@ public sealed class LogicalMappingRepairTests
         Assert.Equal("Formatting", result.Nodes.Single(node => node.Kind == DiffKind.Modified).Metadata["change.kind"]);
     }
 
+    [Fact]
+    public async Task TrailingEmptyStyledColumnsDoNotProduceAmbiguousWarningsOrOrangeCellsAsync()
+    {
+        using var files = new Files();
+        string[][] baseRows =
+        [
+            ["", "", ""],
+            ["", "", ""],
+            ["功能跳转表", "功能逻辑", "名称"],
+            ["NavigateData", "nav_data", "name"],
+            ["类型", "string[]", "lang"],
+            ["逻辑检查", "", ""],
+            ["导出端", "", "CS"],
+            ["1", "OpenUI//HeroDrawWin", "英雄召唤"],
+            ["2", "OpenUI//BagWin", "背包"]
+        ];
+        string[][] currentRows =
+        [
+            ["", "", ""],
+            ["", "", ""],
+            ["功能跳转表", "功能逻辑", "名称"],
+            ["NavigateData", "nav_data", "name"],
+            ["类型", "string[]", "lang"],
+            ["逻辑检查", "", ""],
+            ["导出端", "", "CS"],
+            ["1", "OpenUI//HeroDrawWin", "英雄召唤(改)"],
+            ["2", "OpenUI//BagWin", "背包(改)"]
+        ];
+        files.Write("old", baseRows);
+        files.Write("new", currentRows);
+        files.AddStyledBlankCells("old", ["D1", "E1", "F1", "G1", "H1", "I1", "J1", "D7", "E7", "H8", "J8", "D9", "J9"], style: 1);
+        files.AddStyledBlankCells("new", ["D1", "E1", "F1", "G1", "H1", "I1", "J1", "D7", "E7", "H8", "J8", "D9", "J9"], style: 1);
+
+        var result = await files.CompareAutoAsync();
+
+        Assert.Empty(result.Warnings);
+        Assert.Equal(2, result.Summary.Modified);
+        Assert.Equal(2, result.Summary.Changed);
+        Assert.Equal(0, result.Summary.Conflicts);
+        var grid = Assert.Single(result.TabularSections);
+        Assert.Equal(["A", "B", "C"], grid.Columns);
+        Assert.DoesNotContain(grid.ColumnMatches, column => column.Confidence == MappingConfidence.Ambiguous);
+
+        var withFormatting = await files.CompareAutoAsync(compareFormatting: true);
+        Assert.Empty(withFormatting.Warnings);
+        Assert.Equal(0, withFormatting.Summary.Conflicts);
+        Assert.Equal(2, withFormatting.Summary.Modified);
+        Assert.Equal(2, withFormatting.Summary.Changed);
+        Assert.DoesNotContain(withFormatting.TabularSections[0].ColumnMatches,
+            column => column.Confidence == MappingConfidence.Ambiguous);
+    }
+
+    [Fact]
+    public async Task InteriorCompletelyEmptyColumnsMapPhysicallyWithoutAmbiguityAsync()
+    {
+        using var files = new Files();
+        files.Write("old", [["id", "name", "", "", "notes"], ["1", "alpha", "", "", "ok"], ["2", "beta", "", "", "done"]]);
+        files.Write("new", [["id", "name", "", "", "notes"], ["1", "alpha", "", "", "ok"], ["2", "beta", "", "", "updated"]]);
+
+        var result = await files.CompareAsync();
+
+        Assert.Empty(result.Warnings);
+        Assert.Equal(0, result.Summary.Conflicts);
+        Assert.Equal(1, result.Summary.Modified);
+        Assert.Equal(1, result.Summary.Changed);
+        var columns = result.TabularSections[0].ColumnMatches;
+        Assert.Equal(["A", "B", "C", "D", "E"], result.TabularSections[0].Columns);
+        Assert.Equal(MappingConfidence.Inferred, columns.Single(column => column.OldColumn == "C").Confidence);
+        Assert.Equal("C", columns.Single(column => column.OldColumn == "C").NewColumn);
+        Assert.Equal(MappingConfidence.Inferred, columns.Single(column => column.OldColumn == "D").Confidence);
+        Assert.Equal("D", columns.Single(column => column.OldColumn == "D").NewColumn);
+    }
+
+    [Fact]
+    public async Task AmbiguousDuplicateColumnDoesNotHighlightEmptyCellsAsConflictAsync()
+    {
+        using var files = new Files();
+        files.Write("old", [["id", "faction_id", "icon"], ["1", "same", "a.png"], ["2", "", "b.png"]]);
+        files.Write("new", [["id", "faction_id", "faction_id", "icon"], ["1", "same", "same", "a.png"], ["2", "", "", "b.png"]]);
+
+        var result = await files.CompareAsync();
+
+        Assert.Contains(result.Warnings, warning => warning.Contains("歧义", StringComparison.Ordinal));
+        var grid = result.TabularSections[0];
+        var ambiguousColumn = grid.ColumnMatches.Single(column => column.Confidence == MappingConfidence.Ambiguous);
+        var row1Cell = grid.Rows[1].Cells.Single(cell => cell.ColumnKey == ambiguousColumn.LogicalId);
+        var row2Cell = grid.Rows[2].Cells.Single(cell => cell.ColumnKey == ambiguousColumn.LogicalId);
+        Assert.Equal(DiffKind.Conflict, row1Cell.Kind);
+        Assert.Equal(DiffKind.Unchanged, row2Cell.Kind);
+    }
+
+    [Fact]
+    public async Task TrailingEmptyNonHiddenRowsAndOneSidedEmptyCellsDoNotCreateFalseDiffsAsync()
+    {
+        using var files = new Files();
+        files.Write("old", [["id", "name"], ["1", "alpha"], ["2", "beta"]]);
+        files.Write("new", [["id", "name"], ["1", "alpha"], ["2", "beta"]]);
+        files.AddStyledBlankCells("new", ["C2", "A5", "B5", "A6"], style: 1);
+
+        var result = await files.CompareAsync();
+
+        Assert.Empty(result.Warnings);
+        Assert.Equal(0, result.Summary.Changed);
+        Assert.Equal(3, result.TabularSections[0].Rows.Count);
+        Assert.Equal(["A", "B"], result.TabularSections[0].Columns);
+
+        var withFormatting = await files.CompareAsync(compareFormatting: true);
+        Assert.True(withFormatting.Summary.Changed > 0);
+    }
+
+    [Fact]
+    public async Task OneSidedResidualEmptyCellInMatchedColumnDoesNotBreakRowAlignmentAsync()
+    {
+        using var files = new Files();
+        files.Write("old", [["id", "optional_note", "name"], ["1", "", "alpha"], ["2", "keep", "beta"]]);
+        files.Write("new", [["id", "optional_note", "name"], ["1", "", "alpha"], ["2", "keep", "beta"]]);
+        files.RemoveCell("old", "B2");
+        files.SetStyle("new", "B2", 1);
+
+        var result = await files.CompareAsync();
+
+        Assert.Empty(result.Warnings);
+        Assert.Equal(0, result.Summary.Changed);
+        Assert.Equal(3, result.TabularSections[0].Rows.Count);
+        Assert.All(result.TabularSections[0].Rows, row => Assert.Equal(DiffKind.Unchanged, row.Kind));
+    }
+
     private static SpreadsheetRule DefaultRule() => new() { HeaderRow = 1, DataStartRow = 2 };
 
     private sealed class Files : IDisposable
@@ -256,6 +383,35 @@ public sealed class LogicalMappingRepairTests
             worksheet.Descendants<Cell>().Single(cell => cell.CellReference?.Value == address).StyleIndex = style;
             worksheet.Save();
         }
+        public void RemoveCell(string side, string address)
+        {
+            using var document = SpreadsheetDocument.Open(Path.Combine(_root, side + ".xlsx"), true);
+            var worksheet = document.WorkbookPart!.WorksheetParts.Single().Worksheet!;
+            worksheet.Descendants<Cell>().Single(cell => cell.CellReference?.Value == address).Remove();
+            worksheet.Save();
+        }
+        public void AddStyledBlankCells(string side, string[] addresses, uint style)
+        {
+            using var document = SpreadsheetDocument.Open(Path.Combine(_root, side + ".xlsx"), true);
+            var styles = document.WorkbookPart!.WorkbookStylesPart ?? document.WorkbookPart.AddNewPart<WorkbookStylesPart>();
+            styles.Stylesheet = new Stylesheet(new CellFormats(new CellFormat(),
+                new CellFormat(new Alignment { Horizontal = HorizontalAlignmentValues.Center })));
+            styles.Stylesheet.Save();
+            var worksheet = document.WorkbookPart.WorksheetParts.Single().Worksheet!;
+            var sheetData = worksheet.GetFirstChild<SheetData>()!;
+            foreach (var address in addresses)
+            {
+                var rowIndex = uint.Parse(new string(address.Where(char.IsDigit).ToArray()), System.Globalization.CultureInfo.InvariantCulture);
+                var row = sheetData.Elements<Row>().FirstOrDefault(item => item.RowIndex?.Value == rowIndex);
+                if (row is null)
+                {
+                    row = new Row { RowIndex = rowIndex };
+                    sheetData.Append(row);
+                }
+                row.Append(new Cell { CellReference = address, StyleIndex = style });
+            }
+            worksheet.Save();
+        }
         public Task<DiffDocument> CompareAsync(SpreadsheetRule? rule = null, bool compareFormatting = false, CancellationToken token = default) =>
             new ExcelDiffAdapter().CompareAsync(new DiffRequest
             {
@@ -263,6 +419,14 @@ public sealed class LogicalMappingRepairTests
                 BaseFilePath = Path.Combine(_root, "old.xlsx"),
                 CurrentFilePath = Path.Combine(_root, "new.xlsx"),
                 Options = new DiffOptions { SpreadsheetRules = [rule ?? DefaultRule()], CompareFormatting = compareFormatting }
+            }, token);
+        public Task<DiffDocument> CompareAutoAsync(bool compareFormatting = false, CancellationToken token = default) =>
+            new ExcelDiffAdapter().CompareAsync(new DiffRequest
+            {
+                RelativePath = "mapping.xlsx",
+                BaseFilePath = Path.Combine(_root, "old.xlsx"),
+                CurrentFilePath = Path.Combine(_root, "new.xlsx"),
+                Options = new DiffOptions { CompareFormatting = compareFormatting }
             }, token);
     }
 }

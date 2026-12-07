@@ -231,4 +231,5 @@
   <data name="FindSearching" xml:space="preserve"><value>正在搜索…</value></data>
   <data name="ComparisonCompleteRegionsFormat" xml:space="preserve"><value>比较完成：{0} 个变更区域</value></data>
   <data name="ComparisonCompleteEventsFormat" xml:space="preserve"><value>比较完成：{0} 个审阅事件</value></data>
+  <data name="StrictWordWhitespace" xml:space="preserve"><value>严格比较空白与换行</value></data>
 </root>

@@ -1,3 +1,4 @@
+using System.Collections;
 using System.Globalization;
 using Differ.App.Resources;
 using Differ.Core.Algorithms;
@@ -32,28 +33,31 @@ internal static class ComparisonPresentationBuilder
     {
         ArgumentNullException.ThrowIfNull(document);
 
-        var allRows = Flatten(document.Nodes, cancellationToken)
-            .Select(item => new DiffRowViewModel(
-                item.Node.StableId,
-                item.Node.Path,
-                item.Node.Kind,
-                item.Node.OldIndex,
-                item.Node.OldValue ?? string.Empty,
-                item.Node.NewIndex,
-                item.Node.NewValue ?? string.Empty,
-                item.Node.SectionKey,
-                item.Depth)
-            {
-                Metadata = item.Node.Metadata
-            })
-            .ToArray();
-
-        // Filtered variants are precomputed here on the worker thread so
-        // toggling "show unchanged" later only swaps references on the UI
-        // thread instead of re-filtering tens of thousands of rows.
-        var changedRows = allRows
-            .Where(row => row.Kind != DiffKind.Unchanged)
-            .ToArray();
+        IReadOnlyList<DiffRowViewModel> allRows;
+        DiffRowViewModel[] changedRows;
+        if (document.FileKind == FileKind.Excel && document.Nodes is DeferredSpreadsheetNodeList deferredNodes)
+        {
+            var eagerRows = Flatten(deferredNodes.EagerNodes, cancellationToken)
+                .Select(CreateDiffRow)
+                .ToArray();
+            changedRows = eagerRows
+                .Where(row => row.Kind != DiffKind.Unchanged)
+                .ToArray();
+            allRows = new DeferredDiffRowList(eagerRows, deferredNodes);
+        }
+        else
+        {
+            var eagerRows = Flatten(document.Nodes, cancellationToken)
+                .Select(CreateDiffRow)
+                .ToArray();
+            allRows = eagerRows;
+            // Filtered variants are precomputed here on the worker thread so
+            // toggling "show unchanged" later only swaps references on the UI
+            // thread instead of re-filtering tens of thousands of rows.
+            changedRows = eagerRows
+                .Where(row => row.Kind != DiffKind.Unchanged)
+                .ToArray();
+        }
 
         IReadOnlyList<TextDiffRowViewModel> allTextRows = [];
         var changedTextRows = Array.Empty<TextDiffRowViewModel>();
@@ -91,14 +95,13 @@ internal static class ComparisonPresentationBuilder
             ? BuildWorksheetTabs(
                 document.Sections,
                 spreadsheetSections,
-                allRows)
+                changedRows)
             : [];
 
         var firstChangedSection = spreadsheetSections.Values
             .FirstOrDefault(section => section.Rows.Any(
                 row => row.Kind != DiffKind.Unchanged))?.Name
-            ?? allRows.FirstOrDefault(
-                row => row.Kind != DiffKind.Unchanged)?.SectionKey;
+            ?? changedRows.FirstOrDefault()?.SectionKey;
 
         cancellationToken.ThrowIfCancellationRequested();
         return new ComparisonPresentation(
@@ -117,54 +120,120 @@ internal static class ComparisonPresentationBuilder
                 changedRows, changedTextRows, cancellationToken));
     }
 
+    private static DiffRowViewModel CreateDiffRow((DiffNode Node, int Depth) item) =>
+        new(
+            item.Node.StableId,
+            item.Node.Path,
+            item.Node.Kind,
+            item.Node.OldIndex,
+            item.Node.OldValue ?? string.Empty,
+            item.Node.NewIndex,
+            item.Node.NewValue ?? string.Empty,
+            item.Node.SectionKey,
+            item.Depth)
+        {
+            Metadata = item.Node.Metadata
+        };
+
     private static WorksheetTabViewModel[] BuildWorksheetTabs(
         IReadOnlyList<string> sections,
         IReadOnlyDictionary<string, SpreadsheetSectionViewModel>
             spreadsheetSections,
-        IReadOnlyList<DiffRowViewModel> allRows)
+        DiffRowViewModel[] changedRows)
     {
-        var overviewRowsBySection = allRows
-            .Where(row => row.SectionKey is not null)
-            .GroupBy(row => row.SectionKey!, StringComparer.Ordinal)
-            .ToDictionary(
-                group => group.Key,
-                group => (IReadOnlyList<DiffRowViewModel>)group.ToArray(),
-                StringComparer.Ordinal);
-        return sections
-            .Where(spreadsheetSections.ContainsKey)
-            .Select(section =>
+        var changedBySection = new Dictionary<string, List<DiffRowViewModel>>(StringComparer.Ordinal);
+        for (var index = 0; index < changedRows.Length; index++)
+        {
+            var row = changedRows[index];
+            if (row.SectionKey is null) continue;
+            if (!changedBySection.TryGetValue(row.SectionKey, out var list))
             {
-                var spreadsheetSection = spreadsheetSections[section];
-                return new WorksheetTabViewModel(
-                    section,
-                    overviewRowsBySection.TryGetValue(section, out var sectionRows)
-                        ? sectionRows.Count(row => row.Kind != DiffKind.Unchanged) : 0,
-                    spreadsheetSection,
-                    overviewRowsBySection.TryGetValue(
-                        section,
-                        out var overviewRows)
-                        ? overviewRows
-                        : []);
-            })
-            .ToArray();
+                changedBySection.Add(row.SectionKey, list = []);
+            }
+
+            list.Add(row);
+        }
+
+        var result = new List<WorksheetTabViewModel>(sections.Count);
+        foreach (var section in sections)
+        {
+            if (!spreadsheetSections.TryGetValue(section, out var spreadsheetSection))
+            {
+                continue;
+            }
+
+            var sectionChanged = changedBySection.TryGetValue(section, out var list)
+                ? list.ToArray()
+                : Array.Empty<DiffRowViewModel>();
+            result.Add(new WorksheetTabViewModel(
+                section,
+                sectionChanged.Length,
+                spreadsheetSection,
+                sectionChanged));
+        }
+
+        return result.ToArray();
     }
 
     private static SpreadsheetSectionViewModel BuildSpreadsheetSection(
         TabularDiffSection section,
         CancellationToken cancellationToken)
     {
+        var columnCount = section.Columns.Count;
         var rows = new List<SpreadsheetRowViewModel>(section.Rows.Count);
-        var maximumVisualUnits = section.Columns
-            .Select(GetVisualTextUnits)
-            .ToArray();
-        foreach (var row in section.Rows)
+        var maximumVisualUnits = new int[columnCount];
+        var columnHasDifferences = new bool[columnCount];
+        for (var index = 0; index < columnCount; index++)
         {
-            cancellationToken.ThrowIfCancellationRequested();
+            maximumVisualUnits[index] = GetVisualTextUnits(section.Columns[index]);
+        }
+
+        for (var rowIndex = 0; rowIndex < section.Rows.Count; rowIndex++)
+        {
+            if ((rowIndex & 255) == 0) cancellationToken.ThrowIfCancellationRequested();
+            var row = section.Rows[rowIndex];
+            if (row.Cells is CompactTabularCellList compact)
+            {
+                var cellCount = compact.Count;
+                for (var columnIndex = 0; columnIndex < cellCount; columnIndex++)
+                {
+                    var raw = compact.GetRaw(columnIndex);
+                    if (raw.Kind != DiffKind.Unchanged)
+                    {
+                        columnHasDifferences[columnIndex] = true;
+                    }
+
+                    var oldText = raw.OldValue ?? string.Empty;
+                    var newText = raw.NewValue ?? string.Empty;
+                    MeasureColumnText(ref maximumVisualUnits[columnIndex], oldText);
+                    if (!ReferenceEquals(oldText, newText)
+                        && !string.Equals(oldText, newText, StringComparison.Ordinal))
+                    {
+                        MeasureColumnText(ref maximumVisualUnits[columnIndex], newText);
+                    }
+                }
+
+                var pair = new DeferredSpreadsheetCellPair(compact);
+                rows.Add(new SpreadsheetRowViewModel(
+                    row.StableId,
+                    row.OldIndex,
+                    row.NewIndex,
+                    row.Kind,
+                    pair.BaseCells,
+                    pair.MineCells));
+                continue;
+            }
+
             var baseCells = new List<SpreadsheetCellViewModel>(row.Cells.Count);
             var mineCells = new List<SpreadsheetCellViewModel>(row.Cells.Count);
             for (var columnIndex = 0; columnIndex < row.Cells.Count; columnIndex++)
             {
                 var cell = row.Cells[columnIndex];
+                if (cell.Kind != DiffKind.Unchanged)
+                {
+                    columnHasDifferences[columnIndex] = true;
+                }
+
                 var oldText = cell.OldValue ?? string.Empty;
                 var newText = cell.NewValue ?? string.Empty;
                 MeasureColumnText(ref maximumVisualUnits[columnIndex], oldText);
@@ -238,22 +307,27 @@ internal static class ComparisonPresentationBuilder
                 mineCells));
         }
 
-        var columns = section.Columns
-            .Select((key, index) => new SpreadsheetColumnViewModel(
-                section.ColumnMatches.Count > index ? section.ColumnMatches[index].LogicalId : key,
+        var columns = new SpreadsheetColumnViewModel[columnCount];
+        for (var index = 0; index < columnCount; index++)
+        {
+            var key = section.Columns[index];
+            var hasMatch = section.ColumnMatches.Count > index;
+            var match = hasMatch ? section.ColumnMatches[index] : null;
+            columns[index] = new SpreadsheetColumnViewModel(
+                match is not null ? match.LogicalId : key,
                 Math.Clamp(SpreadsheetColumnPadding + (maximumVisualUnits[index] * SpreadsheetTextUnitWidth),
                     72, MaximumSpreadsheetColumnWidth),
-                rows.Any(row => row.BaseCells[index].HasDifference
-                    || row.MineCells[index].HasDifference))
+                columnHasDifferences[index])
             {
-                BaseColumn = section.ColumnMatches.Count > index ? section.ColumnMatches[index].OldColumn : key,
-                MineColumn = section.ColumnMatches.Count > index ? section.ColumnMatches[index].NewColumn : key,
-                FieldName = section.ColumnMatches.Count > index ? section.ColumnMatches[index].FieldName : null,
-                MappingToolTip = section.ColumnMatches.Count > index
-                    ? string.Format(CultureInfo.CurrentCulture, Strings.SpreadsheetMappingToolTipFormat, section.ColumnMatches[index].OldColumn ?? "—", section.ColumnMatches[index].NewColumn ?? "—", section.ColumnMatches[index].FieldName, section.ColumnMatches[index].Basis, section.MappingDescription)
+                BaseColumn = match is not null ? match.OldColumn : key,
+                MineColumn = match is not null ? match.NewColumn : key,
+                FieldName = match?.FieldName,
+                MappingToolTip = match is not null
+                    ? string.Format(CultureInfo.CurrentCulture, Strings.SpreadsheetMappingToolTipFormat, match.OldColumn ?? "—", match.NewColumn ?? "—", match.FieldName, match.Basis, section.MappingDescription)
                     : null
-            })
-            .ToArray();
+            };
+        }
+
         return new SpreadsheetSectionViewModel(section.Key, columns, rows, section.FrozenColumns,
             section.HeaderRow > 0 ? Math.Min(8, section.Rows.TakeWhile(row =>
                 (row.NewIndex ?? row.OldIndex) < section.DataStartRow).Count()) : 0);
@@ -283,8 +357,13 @@ internal static class ComparisonPresentationBuilder
         }
         if (fileKind == FileKind.Word && row.Kind != DiffKind.Unchanged)
         {
+            var whitespaceMode = options?.IgnoreWhitespace == true
+                ? WhitespaceComparisonMode.IgnoreAll
+                : options?.StrictWordWhitespace == true
+                    ? WhitespaceComparisonMode.Exact
+                    : WhitespaceComparisonMode.Semantic;
             var lazy = new Lazy<InlineDiffResult>(() => BuildInlineDiff(row.Kind, row.OldValue, row.NewValue,
-                ignoreWhitespace: options?.IgnoreWhitespace == true, ignoreCase: options?.IgnoreCase == true));
+                whitespaceMode: whitespaceMode, ignoreCase: options?.IgnoreCase == true));
             return new TextDiffRowViewModel(row.StableId, row.Kind, row.OldIndex, row.NewIndex,
                 row.OldValue, row.NewValue, new DeferredInlineSegments(lazy, true), new DeferredInlineSegments(lazy, false))
             { Path = row.Path, Depth = row.Depth, Metadata = row.Metadata, InlineComparison = lazy };
@@ -294,7 +373,9 @@ internal static class ComparisonPresentationBuilder
             row.OldValue,
             row.NewValue,
             fileKind == FileKind.Binary,
-            fileKind == FileKind.Text && options?.IgnoreWhitespace == true,
+            fileKind == FileKind.Text && options?.IgnoreWhitespace == true
+                ? WhitespaceComparisonMode.IgnoreAll
+                : WhitespaceComparisonMode.Exact,
             fileKind == FileKind.Text && options?.IgnoreCase == true);
         return new TextDiffRowViewModel(
             row.StableId,
@@ -312,19 +393,19 @@ internal static class ComparisonPresentationBuilder
         };
     }
 
-    private static InlineDiffResult BuildInlineDiff(
+    internal static InlineDiffResult BuildInlineDiff(
         DiffKind kind,
         string oldText,
         string newText,
         bool hexMode = false,
-        bool ignoreWhitespace = false,
+        WhitespaceComparisonMode whitespaceMode = WhitespaceComparisonMode.Exact,
         bool ignoreCase = false)
     {
         if (kind != DiffKind.Unchanged)
         {
             return hexMode
                 ? InlineTextDiffer.CompareHex(oldText, newText)
-                : InlineTextDiffer.Compare(oldText, newText, ignoreWhitespace, ignoreCase);
+                : InlineTextDiffer.Compare(oldText, newText, whitespaceMode, ignoreCase);
         }
 
         var oldSegments = string.IsNullOrEmpty(oldText)
@@ -338,14 +419,14 @@ internal static class ComparisonPresentationBuilder
         return new InlineDiffResult(oldSegments, newSegments);
     }
 
-    private static string GetCellDetailsText(
+    internal static string GetCellDetailsText(
         string displayValue,
         string? details)
     {
         return string.IsNullOrWhiteSpace(details) ? displayValue : details;
     }
 
-    private static string BuildCellToolTip(
+    internal static string BuildCellToolTip(
         string? address,
         string displayValue,
         string? details)
@@ -422,5 +503,49 @@ internal static class ComparisonPresentationBuilder
                 yield return child;
             }
         }
+    }
+
+    private sealed class DeferredDiffRowList(
+        DiffRowViewModel[] eagerRows,
+        DeferredSpreadsheetNodeList source) : IReadOnlyList<DiffRowViewModel>
+    {
+        public int Count => eagerRows.Length + source.UnchangedCount;
+
+        public DiffRowViewModel this[int index]
+        {
+            get
+            {
+                if ((uint)index < (uint)eagerRows.Length)
+                {
+                    return eagerRows[index];
+                }
+
+                var nodeIndex = source.EagerNodes.Count + (index - eagerRows.Length);
+                var node = source[nodeIndex];
+                return new DiffRowViewModel(
+                    node.StableId,
+                    node.Path,
+                    node.Kind,
+                    node.OldIndex,
+                    node.OldValue ?? string.Empty,
+                    node.NewIndex,
+                    node.NewValue ?? string.Empty,
+                    node.SectionKey,
+                    0)
+                {
+                    Metadata = node.Metadata
+                };
+            }
+        }
+
+        public IEnumerator<DiffRowViewModel> GetEnumerator()
+        {
+            for (var index = 0; index < Count; index++)
+            {
+                yield return this[index];
+            }
+        }
+
+        IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
     }
 }

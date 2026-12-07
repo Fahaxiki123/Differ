@@ -11,8 +11,12 @@ public sealed class ComparisonOptionsViewModel : ObservableObject
     private bool _ignoreCase;
     private bool _ignoreLineEndings;
     private bool _compareFormatting;
+    private bool _strictWordWhitespace;
     private string? _textEncodingName;
     private bool _supportsText;
+    private bool _supportsWhitespace;
+    private bool _supportsCase;
+    private bool _supportsWordWhitespace;
     private bool _supportsEncoding;
     private bool _supportsFormatting;
     private bool _supportsKeyColumns;
@@ -33,7 +37,11 @@ public sealed class ComparisonOptionsViewModel : ObservableObject
     public bool IgnoreCase { get => _ignoreCase; set => SetProperty(ref _ignoreCase, value); }
     public bool IgnoreLineEndings { get => _ignoreLineEndings; set => SetProperty(ref _ignoreLineEndings, value); }
     public bool CompareFormatting { get => _compareFormatting; set => SetProperty(ref _compareFormatting, value); }
+    public bool StrictWordWhitespace { get => _strictWordWhitespace; set => SetProperty(ref _strictWordWhitespace, value); }
     public bool SupportsText { get => _supportsText; private set => SetProperty(ref _supportsText, value); }
+    public bool SupportsWhitespace { get => _supportsWhitespace; private set => SetProperty(ref _supportsWhitespace, value); }
+    public bool SupportsCase { get => _supportsCase; private set => SetProperty(ref _supportsCase, value); }
+    public bool SupportsWordWhitespace { get => _supportsWordWhitespace; private set => SetProperty(ref _supportsWordWhitespace, value); }
     public bool SupportsEncoding { get => _supportsEncoding; private set => SetProperty(ref _supportsEncoding, value); }
     public bool SupportsFormatting { get => _supportsFormatting; private set => SetProperty(ref _supportsFormatting, value); }
     public bool SupportsKeyColumns { get => _supportsKeyColumns; private set => SetProperty(ref _supportsKeyColumns, value); }
@@ -59,7 +67,10 @@ public sealed class ComparisonOptionsViewModel : ObservableObject
     public string EncodingLabel => $"{Strings.TextEncoding}: {TextEncodingName ?? Strings.AutomaticEncoding}";
 
     public bool HasCustomRules => (SupportsEncoding && TextEncodingName is not null)
-        || (SupportsText && (IgnoreWhitespace || IgnoreCase || IgnoreLineEndings))
+        || (SupportsWhitespace && IgnoreWhitespace)
+        || (SupportsCase && IgnoreCase)
+        || (SupportsText && IgnoreLineEndings)
+        || (SupportsWordWhitespace && StrictWordWhitespace)
         || (SupportsFormatting && CompareFormatting)
         || (SupportsKeyColumns && !string.IsNullOrWhiteSpace(KeyColumnsText))
         || (SupportsSpreadsheetRules && SpreadsheetRules.Count > 0);
@@ -71,6 +82,9 @@ public sealed class ComparisonOptionsViewModel : ObservableObject
     public void SetFormat(FileKind kind, string extension)
     {
         SupportsText = kind == FileKind.Text;
+        SupportsWhitespace = kind is FileKind.Text or FileKind.Word;
+        SupportsCase = kind is FileKind.Text or FileKind.Word;
+        SupportsWordWhitespace = kind == FileKind.Word;
         SupportsEncoding = SupportsText || extension.Equals(".csv", StringComparison.OrdinalIgnoreCase);
         SupportsFormatting = kind is FileKind.Word or FileKind.Excel
             && !extension.Equals(".csv", StringComparison.OrdinalIgnoreCase)
@@ -96,9 +110,10 @@ public sealed class ComparisonOptionsViewModel : ObservableObject
         {
             var parts = new List<string>();
             if (SupportsEncoding && TextEncodingName is not null) parts.Add(EncodingLabel);
-            if (SupportsText && IgnoreWhitespace) parts.Add(Strings.IgnoreWhitespace);
-            if (SupportsText && IgnoreCase) parts.Add(Strings.IgnoreCase);
+            if (SupportsWhitespace && IgnoreWhitespace) parts.Add(Strings.IgnoreWhitespace);
+            if (SupportsCase && IgnoreCase) parts.Add(Strings.IgnoreCase);
             if (SupportsText && IgnoreLineEndings) parts.Add(Strings.IgnoreLineEndings);
+            if (SupportsWordWhitespace && StrictWordWhitespace) parts.Add(Strings.StrictWordWhitespace);
             if (SupportsFormatting && CompareFormatting) parts.Add(Strings.CompareFormatting);
             if (SupportsKeyColumns && !string.IsNullOrWhiteSpace(KeyColumnsText)) parts.Add($"{Strings.KeyColumnsLabel}: {KeyColumnsText}");
             if (SupportsSpreadsheetRules && SpreadsheetRules.Count > 0) parts.Add(string.Format(System.Globalization.CultureInfo.CurrentCulture, Strings.SpreadsheetRuleCountFormat, SpreadsheetRules.Count));
@@ -115,6 +130,7 @@ public sealed class ComparisonOptionsViewModel : ObservableObject
         IgnoreCase = options.IgnoreCase;
         IgnoreLineEndings = options.IgnoreLineEndings;
         CompareFormatting = options.CompareFormatting;
+        StrictWordWhitespace = options.StrictWordWhitespace;
         KeyColumnsText = string.Join(",", options.KeyColumns);
         SpreadsheetRules = options.SpreadsheetRules;
     }
@@ -135,11 +151,12 @@ public sealed class ComparisonOptionsViewModel : ObservableObject
     public DiffOptions ToDiffOptions() => new()
     {
         IncludeUnchanged = true,
-        IgnoreWhitespace = SupportsText && IgnoreWhitespace,
-        IgnoreCase = SupportsText && IgnoreCase,
+        IgnoreWhitespace = SupportsWhitespace && IgnoreWhitespace,
+        IgnoreCase = SupportsCase && IgnoreCase,
         IgnoreLineEndings = SupportsText && IgnoreLineEndings,
         TextEncodingName = SupportsEncoding ? TextEncodingName : null,
         CompareFormatting = SupportsFormatting && CompareFormatting,
+        StrictWordWhitespace = SupportsWordWhitespace && StrictWordWhitespace,
         KeyColumns = SupportsKeyColumns ? KeyColumnsText.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
             .Select(column => column.ToUpperInvariant()).ToArray() : [],
         SpreadsheetRules = SupportsSpreadsheetRules ? SpreadsheetRules : []

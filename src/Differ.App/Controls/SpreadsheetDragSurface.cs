@@ -17,7 +17,7 @@ public sealed class SpreadsheetDragSurface : FrameworkElement
 {
     internal readonly record struct Pane(Rect Body, Rect ColumnHeaders, Rect FrozenRows);
 
-    private const int MaximumCachedTextCount = 512;
+    private const int MaximumCachedTextCount = 4096;
     private const int MaximumTextLength = 512;
     private const double CellPadding = 8;
     private static readonly DependencyProperty ThemeRevisionProperty = DependencyProperty.Register(
@@ -34,6 +34,7 @@ public sealed class SpreadsheetDragSurface : FrameworkElement
     private readonly List<ColumnSlot> _visibleColumns = [];
     private readonly Dictionary<TextKey, FormattedText> _plainText = [];
     private WorksheetTabViewModel? _worksheet;
+    private Palette? _palette;
     private Pane _basePane;
     private Pane _minePane;
     private double[] _columnStarts = [];
@@ -91,6 +92,7 @@ public sealed class SpreadsheetDragSurface : FrameworkElement
         _bodyFontSize = TryFindResource("Ui.SpreadsheetFontSize") is double bodySize ? bodySize : 13;
         _metadataFontSize = TryFindResource("Ui.MetadataFontSize") is double metadataSize ? metadataSize : 11.5;
         _pixelsPerDip = VisualTreeHelper.GetDpi(this).PixelsPerDip;
+        _palette = ReadPalette();
         return true;
     }
 
@@ -115,6 +117,8 @@ public sealed class SpreadsheetDragSurface : FrameworkElement
 
     private void RefreshPalette()
     {
+        _palette = null;
+        _plainText.Clear();
         if (_worksheet is { } worksheet && RenderedStartIndex >= 0)
         {
             RenderViewport(worksheet, RenderedStartIndex, RenderedHorizontalOffset);
@@ -123,8 +127,7 @@ public sealed class SpreadsheetDragSurface : FrameworkElement
 
     private void RenderViewport(WorksheetTabViewModel worksheet, int start, double horizontal)
     {
-        _plainText.Clear();
-        var palette = ReadPalette();
+        var palette = _palette ??= ReadPalette();
         using var context = _drawing.RenderOpen();
         DrawPane(context, worksheet, _basePane, start, horizontal, palette, isBaseSide: true);
         DrawPane(context, worksheet, _minePane, start, horizontal, palette, isBaseSide: false);
@@ -138,6 +141,7 @@ public sealed class SpreadsheetDragSurface : FrameworkElement
         }
 
         _worksheet = null;
+        _palette = null;
         _columnStarts = [];
         _plainText.Clear();
         RenderedStartIndex = -1;
@@ -182,28 +186,45 @@ public sealed class SpreadsheetDragSurface : FrameworkElement
         WorksheetTabViewModel worksheet, double horizontalOffset, Palette palette, bool isBaseSide)
     {
         context.DrawRectangle(palette.Panel, null, area);
-        context.PushClip(new RectangleGeometry(area));
+        context.PushClip(CreateClip(area));
         PrepareColumns(area, worksheet.FrozenColumnCount, horizontalOffset);
         var selected = worksheet.SelectedCell;
+        var hasVisibleColumns = _visibleColumns.Count > 0;
+        var gridLeft = hasVisibleColumns ? _visibleColumns[0].ClipLeft : 0;
+        var gridWidth = hasVisibleColumns
+            ? _visibleColumns[^1].ClipLeft + _visibleColumns[^1].ClipWidth - gridLeft
+            : 0;
+        var bandStartTop = double.NaN;
+        var bandHeight = 0d;
+        Rect? selectedCellRect = null;
+        Rect? selectedCellClip = null;
         var top = area.Top;
         for (var index = firstRow; index < rows.Count && top < area.Bottom; index++, top += _rowHeight)
         {
             var row = rows[index];
             if (row.IsCollapsed)
             {
+                FlushVerticalGridLines(context, palette, bandStartTop, bandHeight);
+                bandStartTop = double.NaN;
+                bandHeight = 0d;
                 var fold = new Rect(area.Left, top, area.Width, _rowHeight);
                 context.DrawRectangle(palette.Fold, null, fold);
                 DrawText(context, row.CollapsedLabel, fold, palette.HeaderTypeface, _metadataFontSize, palette.Secondary);
                 continue;
             }
 
-            var selectedColumn = selected is { } active && active.RowStableId == row.StableId ? active.ColumnIndex : -1;
-            var cells = isBaseSide ? row.BaseCells : row.MineCells;
-            foreach (var column in _visibleColumns)
+            if (double.IsNaN(bandStartTop))
             {
+                bandStartTop = top;
+            }
+            bandHeight += _rowHeight;
+
+            var selectedColumn = selected is { } active && active.RowStableId == row.StableId ? active.ColumnIndex : -1;
+            for (var columnSlotIndex = 0; columnSlotIndex < _visibleColumns.Count; columnSlotIndex++)
+            {
+                var column = _visibleColumns[columnSlotIndex];
                 var cell = column.At(top, _rowHeight);
                 var clip = column.ClipAt(top, _rowHeight);
-                var selectedCell = column.Index > 0 && column.Index - 1 == selectedColumn;
                 if (column.Index == 0)
                 {
                     context.DrawRectangle(palette.Gutter, null, clip);
@@ -217,44 +238,75 @@ public sealed class SpreadsheetDragSurface : FrameworkElement
                 else
                 {
                     var indexInRow = column.Index - 1;
-                    if (indexInRow < cells.Count)
+                    if (row.TryGetDragCell(indexInRow, isBaseSide, out var text, out var kind, out var segments))
                     {
-                        var value = cells[indexInRow];
-                        var kind = SpreadsheetCellViewModel.GetEmphasisKind(value.Kind, value.IsContentReplacement, isBaseSide);
                         if (kind != DiffKind.Unchanged)
                         {
                             context.DrawRectangle(palette.Fill[(int)kind], null, clip);
                         }
-                        var clippedColumn = clip.Left > cell.Left;
-                        if (clippedColumn)
+                        if (text.Length > 0)
                         {
-                            context.PushClip(new RectangleGeometry(clip));
-                        }
-                        DrawText(context, value.Text, cell, CellTypeface, _bodyFontSize, palette.Ink,
-                            segments: kind != DiffKind.Unchanged ? value.Segments : null, changedInk: palette.Inline[(int)kind]);
-                        if (clippedColumn)
-                        {
-                            context.Pop();
+                            var clippedColumn = clip.Left > cell.Left;
+                            if (clippedColumn)
+                            {
+                                context.PushClip(CreateClip(clip));
+                            }
+                            DrawText(context, text, cell, CellTypeface, _bodyFontSize, palette.Ink,
+                                segments: segments, changedInk: palette.Inline[(int)kind]);
+                            if (clippedColumn)
+                            {
+                                context.Pop();
+                            }
                         }
                     }
-                }
 
-                // Draw the bottom line through the clipped slot and the right
-                // line only where the actual column boundary is visible.
-                context.DrawRectangle(palette.GridLine, null, new Rect(clip.Left, cell.Bottom - 1, clip.Width, 1));
-                if (clip.Right == cell.Right)
-                {
-                    context.DrawRectangle(palette.GridLine, null, new Rect(cell.Right - 1, top, 1, _rowHeight));
-                }
-                if (selectedCell)
-                {
-                    context.PushClip(new RectangleGeometry(clip));
-                    DrawSelection(context, cell, palette.Focus);
-                    context.Pop();
+                    if (indexInRow == selectedColumn)
+                    {
+                        selectedCellRect = cell;
+                        selectedCellClip = clip;
+                    }
                 }
             }
+
+            if (hasVisibleColumns && gridWidth > 0)
+            {
+                context.DrawRectangle(palette.GridLine, null, new Rect(gridLeft, top + _rowHeight - 1, gridWidth, 1));
+            }
+        }
+
+        FlushVerticalGridLines(context, palette, bandStartTop, bandHeight);
+        if (selectedCellRect is { } selRect && selectedCellClip is { } selClip)
+        {
+            context.PushClip(CreateClip(selClip));
+            DrawSelection(context, selRect, palette.Focus);
+            context.Pop();
         }
         context.Pop();
+    }
+
+    private void FlushVerticalGridLines(DrawingContext context, Palette palette, double bandTop, double bandHeight)
+    {
+        if (double.IsNaN(bandTop) || bandHeight <= 0)
+        {
+            return;
+        }
+
+        for (var index = 0; index < _visibleColumns.Count; index++)
+        {
+            var column = _visibleColumns[index];
+            var cellRight = column.Left + column.Width;
+            if (column.ClipLeft + column.ClipWidth == cellRight)
+            {
+                context.DrawRectangle(palette.GridLine, null, new Rect(cellRight - 1, bandTop, 1, bandHeight));
+            }
+        }
+    }
+
+    private static RectangleGeometry CreateClip(Rect rect)
+    {
+        var geometry = new RectangleGeometry(rect);
+        geometry.Freeze();
+        return geometry;
     }
 
     private void PrepareColumns(Rect area, int frozenColumnCount, double horizontalOffset)
@@ -335,8 +387,12 @@ public sealed class SpreadsheetDragSurface : FrameworkElement
                     }
                 }
             }
-            if (segments is null && _plainText.Count < MaximumCachedTextCount)
+            if (segments is null)
             {
+                if (_plainText.Count >= MaximumCachedTextCount)
+                {
+                    _plainText.Clear();
+                }
                 _plainText.Add(key, formatted);
             }
         }
@@ -348,7 +404,7 @@ public sealed class SpreadsheetDragSurface : FrameworkElement
         var clipped = measuredWidth > width;
         if (clipped)
         {
-            context.PushClip(new RectangleGeometry(new Rect(cell.Left + CellPadding, cell.Top, width, cell.Height)));
+            context.PushClip(CreateClip(new Rect(cell.Left + CellPadding, cell.Top, width, cell.Height)));
         }
         context.DrawText(formatted, new Point(left, cell.Top + (cell.Height - formatted.Height) / 2));
         if (clipped)

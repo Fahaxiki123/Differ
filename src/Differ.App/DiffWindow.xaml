@@ -214,11 +214,7 @@
                             <RowDefinition Height="Auto" />
                             <RowDefinition Height="*" />
                         </Grid.RowDefinitions>
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="Auto" />
-                        </Grid.ColumnDefinitions>
-                        <ContentControl x:Name="FormatContent" Grid.Row="2" Grid.Column="0" Content="{Binding}">
+                        <ContentControl x:Name="FormatContent" Grid.Row="2" Content="{Binding}">
                             <ContentControl.Style>
                                 <Style TargetType="ContentControl">
                                     <Setter Property="ContentTemplate" Value="{StaticResource TextFormatTemplate}" />
@@ -244,22 +240,8 @@
                                 </Style>
                             </ContentControl.Style>
                         </ContentControl>
-                        <local:DiffOverviewView Grid.Row="2" Grid.Column="1" Width="{StaticResource Ui.OverviewWidth}">
-                            <local:DiffOverviewView.Style>
-                                <Style TargetType="local:DiffOverviewView">
-                                    <Style.Triggers>
-                                        <DataTrigger Binding="{Binding IsEditableText}" Value="True">
-                                            <Setter Property="Visibility" Value="Collapsed" />
-                                        </DataTrigger>
-                                        <DataTrigger Binding="{Binding IsSpreadsheetView}" Value="True">
-                                            <Setter Property="Visibility" Value="Collapsed" />
-                                        </DataTrigger>
-                                    </Style.Triggers>
-                                </Style>
-                            </local:DiffOverviewView.Style>
-                        </local:DiffOverviewView>
 
-                        <Border x:Name="FindPanel" Grid.Row="0" Grid.ColumnSpan="2"
+                        <Border x:Name="FindPanel" Grid.Row="0"
                                 Padding="12,6" Background="{DynamicResource Dui.Surface.Toolbar}"
                                 BorderBrush="{DynamicResource Dui.Border.Subtle}" BorderThickness="0,0,0,1"
                                 Visibility="{Binding IsFindOpen, Converter={StaticResource BooleanToVisibilityConverter}}">
@@ -289,7 +271,7 @@
                             </DockPanel>
                         </Border>
 
-                        <Border x:Name="GoToPanel" Grid.Row="1" Grid.ColumnSpan="2"
+                        <Border x:Name="GoToPanel" Grid.Row="1"
                                 Padding="12,6" Background="{DynamicResource Dui.Surface.Toolbar}"
                                 BorderBrush="{DynamicResource Dui.Border.Subtle}" BorderThickness="0,0,0,1"
                                 Visibility="{Binding IsGoToOpen, Converter={StaticResource BooleanToVisibilityConverter}}">
@@ -628,7 +610,7 @@
                                   ToolTip="{x:Static resources:Strings.IgnoreWhitespace}"
                                   IsChecked="{Binding IsIgnoringWhitespace, Mode=OneWay}"
                                   Command="{Binding ToggleIgnoreWhitespaceCommand}"
-                                  Visibility="{Binding Options.SupportsText, Converter={StaticResource BooleanToVisibilityConverter}}" />
+                                  Visibility="{Binding Options.SupportsWhitespace, Converter={StaticResource BooleanToVisibilityConverter}}" />
                 </StackPanel>
 
                 <Border Grid.Column="1" x:Name="DifferenceNavigationGroup" Margin="8,0" Padding="2"
@@ -699,11 +681,13 @@
                                     </MenuItem>
                                     <Separator />
                                     <MenuItem Header="{x:Static resources:Strings.IgnoreWhitespace}" IsCheckable="True" StaysOpenOnClick="True"
-                                              IsChecked="{Binding Options.IgnoreWhitespace}" Visibility="{Binding Options.SupportsText, Converter={StaticResource BooleanToVisibilityConverter}}" />
+                                              IsChecked="{Binding Options.IgnoreWhitespace}" Visibility="{Binding Options.SupportsWhitespace, Converter={StaticResource BooleanToVisibilityConverter}}" />
                                     <MenuItem Header="{x:Static resources:Strings.IgnoreCase}" IsCheckable="True" StaysOpenOnClick="True"
-                                              IsChecked="{Binding Options.IgnoreCase}" Visibility="{Binding Options.SupportsText, Converter={StaticResource BooleanToVisibilityConverter}}" />
+                                              IsChecked="{Binding Options.IgnoreCase}" Visibility="{Binding Options.SupportsCase, Converter={StaticResource BooleanToVisibilityConverter}}" />
                                     <MenuItem Header="{x:Static resources:Strings.IgnoreLineEndings}" IsCheckable="True" StaysOpenOnClick="True"
                                               IsChecked="{Binding Options.IgnoreLineEndings}" Visibility="{Binding Options.SupportsText, Converter={StaticResource BooleanToVisibilityConverter}}" />
+                                    <MenuItem Header="{x:Static resources:Strings.StrictWordWhitespace}" IsCheckable="True" StaysOpenOnClick="True"
+                                              IsChecked="{Binding Options.StrictWordWhitespace}" Visibility="{Binding Options.SupportsWordWhitespace, Converter={StaticResource BooleanToVisibilityConverter}}" />
                                     <MenuItem Header="{x:Static resources:Strings.CompareFormatting}" IsCheckable="True" StaysOpenOnClick="True"
                                               IsChecked="{Binding Options.CompareFormatting}" Visibility="{Binding Options.SupportsFormatting, Converter={StaticResource BooleanToVisibilityConverter}}" />
                                     <MenuItem Header="{Binding Options.EncodingLabel}" Visibility="{Binding Options.SupportsEncoding, Converter={StaticResource BooleanToVisibilityConverter}}">
@@ -750,6 +734,8 @@
                                 <MenuItem Header="{x:Static resources:Strings.FilterTabs}" Click="FilterTabs_Click" />
                                 <MenuItem Header="{x:Static resources:Strings.CloseOtherTabs}" Command="{Binding CloseOtherTabsCommand}" />
                                 <MenuItem Header="{x:Static resources:Strings.CloseAllTabs}" Command="{Binding CloseAllTabsCommand}" />
+                                <Separator />
+                                <MenuItem Header="{x:Static resources:UpdateStrings.CheckForUpdatesMenu}" Click="CheckForUpdates_Click" />
 
                             </ContextMenu>
                         </Button.ContextMenu>
@@ -759,15 +745,47 @@
         </Border>
 
         <Border Grid.Row="2" Background="{DynamicResource Dui.Surface.Window}" />
-        <Border x:Name="ComparisonCanvas" Grid.Row="2" Margin="12,0,12,10"
-                CornerRadius="12" BorderThickness="1" BorderBrush="{DynamicResource Dui.Border.Subtle}"
-                Background="{DynamicResource Dui.Surface.Content}" SizeChanged="ComparisonCanvas_SizeChanged">
-            <controls:PersistentContentHost x:Name="ComparisonContentHost"
-                                            ContentTemplate="{StaticResource ComparisonContentTemplate}"
-                                            ItemsSource="{Binding Tabs}"
-                                            SelectedItem="{Binding SelectedTab}"
-                                            TraceCategory="file-tab-switch" />
-        </Border>
+        <Grid Grid.Row="2">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+            </Grid.RowDefinitions>
+            <Border x:Name="UpdateNotificationBar" Grid.Row="0" Margin="12,0,12,8" Padding="12,6"
+                    CornerRadius="8" BorderThickness="1"
+                    Background="{DynamicResource MainWindow.InfoBg}"
+                    BorderBrush="{DynamicResource MainWindow.InfoBorder}"
+                    Visibility="Collapsed">
+                <DockPanel LastChildFill="True">
+                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                        <Button Style="{StaticResource Dui.Button.Primary}" Height="24" MinHeight="24" Padding="10,0"
+                                Click="UpdateNowFromBanner_Click"
+                                Content="{x:Static resources:UpdateStrings.BannerUpdateNow}" />
+                        <Button Margin="6,0,0,0" Style="{StaticResource Dui.Button.Secondary}" Height="24" MinHeight="24" Padding="8,0"
+                                Click="SkipUpdateFromBanner_Click"
+                                Content="{x:Static resources:UpdateStrings.SkipVersion}" />
+                        <Button Margin="6,0,0,0" Style="{StaticResource Dui.Button.Icon}" Width="24" Height="24" MinWidth="24" MinHeight="24"
+                                Click="DismissUpdateBanner_Click"
+                                ToolTip="{x:Static resources:UpdateStrings.BannerDismiss}"
+                                AutomationProperties.Name="{x:Static resources:UpdateStrings.BannerDismiss}">
+                            <dui:AppIcon Kind="Close" Size="11" />
+                        </Button>
+                    </StackPanel>
+                    <TextBlock x:Name="UpdateNotificationText" VerticalAlignment="Center" Margin="0,0,12,0"
+                               FontSize="12.5" FontWeight="SemiBold"
+                               Foreground="{DynamicResource MainWindow.InfoText}"
+                               TextTrimming="CharacterEllipsis" />
+                </DockPanel>
+            </Border>
+            <Border x:Name="ComparisonCanvas" Grid.Row="1" Margin="12,0,12,10"
+                    CornerRadius="12" BorderThickness="1" BorderBrush="{DynamicResource Dui.Border.Subtle}"
+                    Background="{DynamicResource Dui.Surface.Content}" SizeChanged="ComparisonCanvas_SizeChanged">
+                <controls:PersistentContentHost x:Name="ComparisonContentHost"
+                                                ContentTemplate="{StaticResource ComparisonContentTemplate}"
+                                                ItemsSource="{Binding Tabs}"
+                                                SelectedItem="{Binding SelectedTab}"
+                                                TraceCategory="file-tab-switch" />
+            </Border>
+        </Grid>
         <controls:ThemeMistOverlay x:Name="ThemeMist" Grid.RowSpan="3" />
     </Grid>
 </Window>

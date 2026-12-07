@@ -135,19 +135,31 @@ internal static class KeyedRowAligner
     {
         keys = new string[sheet.Rows.Count];
         indexes = new Dictionary<string, int>(sheet.Rows.Count, StringComparer.Ordinal);
-        var availableColumns = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var columnNumbers = new int[columns.Length];
+        var columnFound = new bool[columns.Length];
+        for (var index = 0; index < columns.Length; index++)
+        {
+            columnNumbers[index] = SpreadsheetGridBudget.ColumnNumber(columns[index]);
+        }
+
         foreach (var row in sheet.Rows)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            availableColumns.UnionWith(row.Cells.Keys);
+            for (var index = 0; index < columnNumbers.Length; index++)
+            {
+                if (!columnFound[index] && row.Cells.ContainsColumn(columnNumbers[index]))
+                {
+                    columnFound[index] = true;
+                }
+            }
         }
 
-        foreach (var column in columns)
+        for (var index = 0; index < columns.Length; index++)
         {
-            if (!availableColumns.Contains(column))
+            if (!columnFound[index])
             {
                 warning = string.Format(CultureInfo.CurrentCulture, MissingColumnFormat,
-                    displaySheetName, side, column);
+                    displaySheetName, side, columns[index]);
                 return false;
             }
         }
@@ -157,14 +169,14 @@ internal static class KeyedRowAligner
             cancellationToken.ThrowIfCancellationRequested();
             var row = sheet.Rows[index];
             var builder = new StringBuilder();
-            foreach (var column in columns)
+            for (var columnIndex = 0; columnIndex < columns.Length; columnIndex++)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                if (!row.Cells.TryGetValue(column, out var cell)
+                if (!row.Cells.TryGetCell(columnNumbers[columnIndex], out var cell)
                     || string.IsNullOrWhiteSpace(cell.DisplayValue))
                 {
                     warning = string.Format(CultureInfo.CurrentCulture, EmptyKeyFormat,
-                        displaySheetName, side, row.RowIndex, column);
+                        displaySheetName, side, row.RowIndex, columns[columnIndex]);
                     return false;
                 }
 

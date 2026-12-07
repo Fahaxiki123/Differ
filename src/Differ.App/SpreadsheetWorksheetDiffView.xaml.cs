@@ -20,11 +20,6 @@ public partial class SpreadsheetWorksheetDiffView : UserControl, IComparisonPane
     private ScrollViewer? _mineScrollViewer;
     private DispatcherOperation? _scrollViewerAttachOperation;
     private DispatcherOperation? _selectionOperation;
-    private DispatcherOperation? _scrollOperation;
-    private double _pendingVerticalOffset;
-    private double _pendingHorizontalOffset;
-    private bool _pendingVerticalScroll;
-    private bool _pendingHorizontalScroll;
     private bool _isSynchronizingScroll;
     private bool _isSynchronizingSelection;
     private DataGrid? _baseHeaderGrid;
@@ -73,14 +68,6 @@ public partial class SpreadsheetWorksheetDiffView : UserControl, IComparisonPane
         }
 
         _selectionOperation = null;
-        if (_scrollOperation?.Status == DispatcherOperationStatus.Pending)
-        {
-            _scrollOperation.Abort();
-        }
-
-        _scrollOperation = null;
-        _pendingVerticalScroll = false;
-        _pendingHorizontalScroll = false;
     }
 
     private void OnDataContextChanged(
@@ -205,11 +192,10 @@ public partial class SpreadsheetWorksheetDiffView : UserControl, IComparisonPane
         ScrollViewer.SetCanContentScroll(grid, true);
         ScrollViewer.SetHorizontalScrollBarVisibility(grid, ScrollBarVisibility.Hidden);
         ScrollViewer.SetVerticalScrollBarVisibility(grid, ScrollBarVisibility.Disabled);
-        grid.Columns.Add(new DataGridTemplateColumn
+        grid.Columns.Add(new SpreadsheetRowNumberColumn(baseSide)
         {
             Width = 50,
-            Header = string.Empty,
-            CellTemplate = (DataTemplate)Resources[baseSide ? "BaseRowNumberTemplate" : "MineRowNumberTemplate"]
+            Header = string.Empty
         });
         ConfigureColumns(grid, baseSide);
         grid.SelectedCellsChanged += SpreadsheetGrid_SelectedCellsChanged;
@@ -327,10 +313,21 @@ public partial class SpreadsheetWorksheetDiffView : UserControl, IComparisonPane
 
     private void UpdateHeaderScrollbarGutter()
     {
-        BaseHeaderHost.Margin = new Thickness(0, 0,
-            _baseScrollViewer?.ComputedVerticalScrollBarVisibility == Visibility.Visible ? SystemParameters.VerticalScrollBarWidth : 0, 0);
-        MineHeaderHost.Margin = new Thickness(0, 0,
-            _mineScrollViewer?.ComputedVerticalScrollBarVisibility == Visibility.Visible ? SystemParameters.VerticalScrollBarWidth : 0, 0);
+        var baseRight = _baseScrollViewer?.ComputedVerticalScrollBarVisibility == Visibility.Visible
+            ? SystemParameters.VerticalScrollBarWidth
+            : 0;
+        if (BaseHeaderHost.Margin.Right != baseRight)
+        {
+            BaseHeaderHost.Margin = new Thickness(0, 0, baseRight, 0);
+        }
+
+        var mineRight = _mineScrollViewer?.ComputedVerticalScrollBarVisibility == Visibility.Visible
+            ? SystemParameters.VerticalScrollBarWidth
+            : 0;
+        if (MineHeaderHost.Margin.Right != mineRight)
+        {
+            MineHeaderHost.Margin = new Thickness(0, 0, mineRight, 0);
+        }
     }
 
     private void OnHeaderScrollChanged(object sender, ScrollChangedEventArgs e)
@@ -348,64 +345,31 @@ public partial class SpreadsheetWorksheetDiffView : UserControl, IComparisonPane
             return;
         }
 
-        if (Math.Abs(e.VerticalChange) <= double.Epsilon
-            && Math.Abs(e.HorizontalChange) <= double.Epsilon)
+        var verticalChanged = Math.Abs(e.VerticalChange) > double.Epsilon;
+        var horizontalChanged = Math.Abs(e.HorizontalChange) > double.Epsilon;
+        if (!verticalChanged && !horizontalChanged)
         {
             return;
         }
 
-        if (Math.Abs(e.VerticalChange) > double.Epsilon)
-        {
-            _pendingVerticalScroll = true;
-            _pendingVerticalOffset = e.VerticalOffset;
-        }
-
-        if (Math.Abs(e.HorizontalChange) > double.Epsilon)
-        {
-            _pendingHorizontalScroll = true;
-            _pendingHorizontalOffset = e.HorizontalOffset;
-        }
-
-        QueueScrollSynchronization();
-    }
-
-    private void QueueScrollSynchronization()
-    {
-        if (_scrollOperation?.Status == DispatcherOperationStatus.Pending)
-        {
-            return;
-        }
-
-        _scrollOperation = Dispatcher.BeginInvoke(
-            ApplyPendingScroll,
-            DispatcherPriority.Render);
-    }
-
-    private void ApplyPendingScroll()
-    {
-        _scrollOperation = null;
-        var applyVertical = _pendingVerticalScroll;
-        var applyHorizontal = _pendingHorizontalScroll;
-        var verticalOffset = _pendingVerticalOffset;
-        var horizontalOffset = _pendingHorizontalOffset;
-        _pendingVerticalScroll = false;
-        _pendingHorizontalScroll = false;
-
+        // Apply follower scroll alignment synchronously within the active layout
+        // pass so both panes render the same viewport in one frame without
+        // deferring a second Render-priority layout pass.
         try
         {
             _isSynchronizingScroll = true;
-            if (applyVertical)
+            if (verticalChanged)
             {
-                AlignVerticalOffset(_baseScrollViewer, verticalOffset);
-                AlignVerticalOffset(_mineScrollViewer, verticalOffset);
+                AlignVerticalOffset(_baseScrollViewer, e.VerticalOffset);
+                AlignVerticalOffset(_mineScrollViewer, e.VerticalOffset);
             }
 
-            if (applyHorizontal)
+            if (horizontalChanged)
             {
-                AlignHorizontalOffset(_baseScrollViewer, horizontalOffset);
-                AlignHorizontalOffset(_mineScrollViewer, horizontalOffset);
-                AlignHorizontalOffset(_baseHeaderScroll, horizontalOffset);
-                AlignHorizontalOffset(_mineHeaderScroll, horizontalOffset);
+                AlignHorizontalOffset(_baseScrollViewer, e.HorizontalOffset);
+                AlignHorizontalOffset(_mineScrollViewer, e.HorizontalOffset);
+                AlignHorizontalOffset(_baseHeaderScroll, e.HorizontalOffset);
+                AlignHorizontalOffset(_mineHeaderScroll, e.HorizontalOffset);
             }
         }
         finally
@@ -507,8 +471,8 @@ public partial class SpreadsheetWorksheetDiffView : UserControl, IComparisonPane
                 if (_baseHeaderGrid?.SelectedCells.Count > 0) _baseHeaderGrid.SelectedCells.Clear();
                 if (_mineHeaderGrid?.SelectedCells.Count > 0) _mineHeaderGrid.SelectedCells.Clear();
             }
-            SelectCell(header ? _baseHeaderGrid! : BaseSpreadsheetGrid, row, cell.ColumnIndex);
-            SelectCell(header ? _mineHeaderGrid! : MineSpreadsheetGrid, row, cell.ColumnIndex);
+            SelectCell(header ? _baseHeaderGrid! : BaseSpreadsheetGrid, header ? _baseHeaderScroll : _baseScrollViewer, row, cell.ColumnIndex);
+            SelectCell(header ? _mineHeaderGrid! : MineSpreadsheetGrid, header ? _mineHeaderScroll : _mineScrollViewer, row, cell.ColumnIndex);
         }
         finally
         {
@@ -518,6 +482,7 @@ public partial class SpreadsheetWorksheetDiffView : UserControl, IComparisonPane
 
     private static void SelectCell(
         DataGrid grid,
+        ScrollViewer? cachedScroll,
         SpreadsheetRowViewModel row,
         int columnIndex)
     {
@@ -537,19 +502,22 @@ public partial class SpreadsheetWorksheetDiffView : UserControl, IComparisonPane
             grid.CurrentCell = cell;
         }
 
-        if (!IsCellInViewport(grid, row, dataGridColumnIndex)) grid.ScrollIntoView(row, column);
+        if (!IsCellInViewport(grid, cachedScroll, row, dataGridColumnIndex))
+        {
+            grid.ScrollIntoView(row, column);
+        }
     }
 
-    private static bool IsCellInViewport(DataGrid grid, SpreadsheetRowViewModel row, int columnIndex)
+    private static bool IsCellInViewport(DataGrid grid, ScrollViewer? cachedScroll, SpreadsheetRowViewModel row, int columnIndex)
     {
         if (grid.ItemContainerGenerator.ContainerFromItem(row) is not DataGridRow container
             || FindVisualChild<DataGridCellsPresenter>(container)?.ItemContainerGenerator.ContainerFromIndex(columnIndex) is not DataGridCell cell
             || !cell.IsVisible || cell.ActualWidth <= 0 || cell.ActualHeight <= 0) return false;
         var bounds = cell.TransformToAncestor(grid).TransformBounds(new Rect(cell.RenderSize));
-        var scroll = FindVisualChild<ScrollViewer>(grid);
+        var scroll = cachedScroll ?? FindVisualChild<ScrollViewer>(grid);
         var right = grid.ActualWidth - (scroll?.ComputedVerticalScrollBarVisibility == Visibility.Visible ? SystemParameters.VerticalScrollBarWidth : 0);
         var bottom = grid.ActualHeight - (scroll?.ComputedHorizontalScrollBarVisibility == Visibility.Visible ? SystemParameters.HorizontalScrollBarHeight : 0);
-        return bounds.Left >= 0 && bounds.Top >= 0 && bounds.Right <= right && bounds.Bottom <= bottom;
+        return bounds.Left >= -1 && bounds.Top >= -1 && bounds.Right <= right + 1 && bounds.Bottom <= bottom + 1;
     }
 
     private void SpreadsheetGrid_ContextMenuOpening(

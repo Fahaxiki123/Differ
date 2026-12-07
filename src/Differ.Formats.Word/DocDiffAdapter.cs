@@ -1,5 +1,6 @@
 using System.Text;
 using Differ.Core.Abstractions;
+using Differ.Core.Algorithms;
 using Differ.Core.Models;
 using Differ.Core.Security;
 using Differ.Formats.Word.Resources;
@@ -39,13 +40,12 @@ public sealed class DocDiffAdapter : IFileDiffAdapter
         DiffRequest request,
         CancellationToken cancellationToken)
     {
-        var oldDocument = await ExtractAsync(request.BaseFilePath, cancellationToken)
-            .ConfigureAwait(false);
-        var newDocument = await ExtractAsync(request.CurrentFilePath, cancellationToken)
-            .ConfigureAwait(false);
+        var oldTask = ExtractAsync(request.BaseFilePath, cancellationToken);
+        var newTask = ExtractAsync(request.CurrentFilePath, cancellationToken);
+        await Task.WhenAll(oldTask, newTask).ConfigureAwait(false);
 
         cancellationToken.ThrowIfCancellationRequested();
-        return WordBlockComparer.BuildDocument(request, oldDocument, newDocument, cancellationToken);
+        return WordBlockComparer.BuildDocument(request, oldTask.Result, newTask.Result, cancellationToken);
     }
 
     private static Task<WordLogicalDocument> ExtractAsync(
@@ -152,7 +152,7 @@ public sealed class DocDiffAdapter : IFileDiffAdapter
             index++;
             paragraphIndex++;
             var text = CleanText(paragraph.Text);
-            if (text.Length == 0)
+            if (SemanticTextNormalizer.IsBlank(text))
             {
                 continue;
             }

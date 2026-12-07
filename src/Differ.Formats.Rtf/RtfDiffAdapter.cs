@@ -1,4 +1,5 @@
 using Differ.Core.Abstractions;
+using Differ.Core.Algorithms;
 using Differ.Core.Models;
 using Differ.Formats.Text;
 using Differ.Formats.Word;
@@ -27,10 +28,11 @@ public sealed class RtfDiffAdapter(ITextFileReader reader) : IFileDiffAdapter
         DiffRequest request,
         CancellationToken cancellationToken)
     {
-        var oldContent = await reader.ReadAsync(request.BaseFilePath, cancellationToken)
-            .ConfigureAwait(false);
-        var newContent = await reader.ReadAsync(request.CurrentFilePath, cancellationToken)
-            .ConfigureAwait(false);
+        var oldTask = reader.ReadAsync(request.BaseFilePath, cancellationToken);
+        var newTask = reader.ReadAsync(request.CurrentFilePath, cancellationToken);
+        await Task.WhenAll(oldTask, newTask).ConfigureAwait(false);
+        var oldContent = oldTask.Result;
+        var newContent = newTask.Result;
 
         if (oldContent.IsBinary || newContent.IsBinary)
         {
@@ -62,6 +64,11 @@ public sealed class RtfDiffAdapter(ITextFileReader reader) : IFileDiffAdapter
         var blocks = new List<WordBlock>(paragraphs.Count);
         for (var index = 0; index < paragraphs.Count; index++)
         {
+            if (SemanticTextNormalizer.IsBlank(paragraphs[index]))
+            {
+                continue;
+            }
+
             blocks.Add(new WordBlock(
                 "Paragraph",
                 $"正文/段落 {index + 1}",

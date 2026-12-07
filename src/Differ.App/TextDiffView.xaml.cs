@@ -4,33 +4,44 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
+using Differ.App.Controls;
+using Differ.App.Resources;
 using Differ.App.Services;
 using Differ.App.ViewModels;
+using Differ.Core.Models;
 
 namespace Differ.App;
 
 [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1001", Justification = "WPF owns the view lifetime; Unloaded deterministically releases viewport and layout event subscriptions, and Loaded creates fresh bindings.")]
 public partial class TextDiffView : UserControl, IComparisonPaneFocusTarget
 {
-    private ComparisonViewportBridge? _overviewBridge;
     private ReadingLayoutBinding? _readingLayout;
     private DiffWindowViewModel? _viewModel;
     private ScrollViewer? _baseScrollViewer;
     private ScrollViewer? _mineScrollViewer;
-    private DispatcherOperation? _scrollOperation;
-    private ScrollViewer? _pendingScrollTarget;
-    private double _pendingVerticalOffset;
-    private double _pendingHorizontalOffset;
-    private bool _pendingVerticalScroll;
-    private bool _pendingHorizontalScroll;
+    private ScrollContentPresenter? _baseBodyViewport;
+    private ScrollContentPresenter? _mineBodyViewport;
+    private DispatcherOperation? _railLayoutOperation;
+    private bool _railEnabled;
+    private int _railWheelRemainder;
     private bool _isSynchronizingScroll;
 
     public TextDiffView()
     {
         InitializeComponent();
+        VerticalRail.ScrollRequested += ScrollFromRail;
+        VerticalRail.WheelRequested += ScrollRailByWheel;
+        VerticalRail.MarkerInvoked += SelectRailMarker;
+        VerticalRail.PreviewChanged += ShowRailPreview;
         DataContextChanged += OnDataContextChanged;
         Loaded += OnLoaded;
         Unloaded += OnUnloaded;
+        IsVisibleChanged += (_, _) =>
+        {
+            if (IsVisible) QueueRailLayout();
+            else RailPreviewPopup.IsOpen = false;
+        };
+        SizeChanged += (_, _) => QueueRailLayout();
     }
 
     public void FocusBasePane()
@@ -48,6 +59,7 @@ public partial class TextDiffView : UserControl, IComparisonPaneFocusTarget
         _readingLayout?.Dispose();
         _readingLayout = ReadingLayoutBinding.Attach(this, 3, false, DetailSplitter, DetailsToggle, DetailsContent);
         AttachViewModel(DataContext as DiffWindowViewModel);
+        UpdateRailMarkers();
         Dispatcher.BeginInvoke(AttachScrollViewers, DispatcherPriority.Loaded);
     }
 
@@ -57,15 +69,6 @@ public partial class TextDiffView : UserControl, IComparisonPaneFocusTarget
         _readingLayout = null;
         AttachViewModel(null);
         DetachScrollViewers();
-        if (_scrollOperation?.Status == DispatcherOperationStatus.Pending)
-        {
-            _scrollOperation.Abort();
-        }
-
-        _scrollOperation = null;
-        _pendingScrollTarget = null;
-        _pendingVerticalScroll = false;
-        _pendingHorizontalScroll = false;
     }
 
     private void OnDataContextChanged(
@@ -73,6 +76,7 @@ public partial class TextDiffView : UserControl, IComparisonPaneFocusTarget
         DependencyPropertyChangedEventArgs e)
     {
         AttachViewModel(e.NewValue as DiffWindowViewModel);
+        UpdateRailMarkers();
     }
 
     private void AttachViewModel(DiffWindowViewModel? viewModel)
@@ -98,6 +102,16 @@ public partial class TextDiffView : UserControl, IComparisonPaneFocusTarget
         object? sender,
         PropertyChangedEventArgs e)
     {
+        if (string.Equals(
+            e.PropertyName,
+            nameof(DiffWindowViewModel.TextRows),
+            StringComparison.Ordinal))
+        {
+            UpdateRailMarkers();
+            QueueRailLayout();
+            return;
+        }
+
         if (!string.Equals(
             e.PropertyName,
             nameof(DiffWindowViewModel.SelectedTextRow),
@@ -106,6 +120,7 @@ public partial class TextDiffView : UserControl, IComparisonPaneFocusTarget
             return;
         }
 
+        VerticalRail.UpdateSelection(_viewModel?.SelectedTextRow?.StableId);
         Dispatcher.BeginInvoke(
             ScrollSelectedRowIntoView,
             DispatcherPriority.DataBind);
@@ -124,19 +139,27 @@ public partial class TextDiffView : UserControl, IComparisonPaneFocusTarget
         if (_baseScrollViewer is not null)
         {
             _baseScrollViewer.ScrollChanged += OnBaseScrollChanged;
-            _overviewBridge = new ComparisonViewportBridge(this, _baseScrollViewer, BaseTextGrid);
+            _baseBodyViewport = FindVisualChild<ScrollContentPresenter>(_baseScrollViewer);
+            if (_baseBodyViewport is not null) _baseBodyViewport.SizeChanged += OnRailViewportSizeChanged;
         }
 
         if (_mineScrollViewer is not null)
         {
             _mineScrollViewer.ScrollChanged += OnMineScrollChanged;
+            _mineBodyViewport = FindVisualChild<ScrollContentPresenter>(_mineScrollViewer);
+            if (_mineBodyViewport is not null) _mineBodyViewport.SizeChanged += OnRailViewportSizeChanged;
         }
+
+        QueueRailLayout();
     }
 
     private void DetachScrollViewers()
     {
-        _overviewBridge?.Dispose();
-        _overviewBridge = null;
+        if (_baseBodyViewport is not null) _baseBodyViewport.SizeChanged -= OnRailViewportSizeChanged;
+        if (_mineBodyViewport is not null) _mineBodyViewport.SizeChanged -= OnRailViewportSizeChanged;
+        _baseBodyViewport = null;
+        _mineBodyViewport = null;
+
         if (_baseScrollViewer is not null)
         {
             _baseScrollViewer.ScrollChanged -= OnBaseScrollChanged;
@@ -149,16 +172,214 @@ public partial class TextDiffView : UserControl, IComparisonPaneFocusTarget
 
         _baseScrollViewer = null;
         _mineScrollViewer = null;
+        _railLayoutOperation?.Abort();
+        _railLayoutOperation = null;
+        RailPreviewPopup.IsOpen = false;
+        VerticalRail.CancelViewportDrag();
+        _railWheelRemainder = 0;
     }
+
+    private void OnRailViewportSizeChanged(object sender, SizeChangedEventArgs e) => QueueRailLayout();
 
     private void OnBaseScrollChanged(object sender, ScrollChangedEventArgs e)
     {
         SynchronizeScroll(_mineScrollViewer, e);
+        OnRailScrollChanged(e);
     }
 
     private void OnMineScrollChanged(object sender, ScrollChangedEventArgs e)
     {
         SynchronizeScroll(_baseScrollViewer, e);
+        OnRailScrollChanged(e);
+    }
+
+    private void OnRailScrollChanged(ScrollChangedEventArgs e)
+    {
+        if (e.ExtentHeightChange != 0 || e.ViewportHeightChange != 0)
+        {
+            QueueRailLayout();
+        }
+        if (e.VerticalChange != 0 || e.ExtentHeightChange != 0 || e.ViewportHeightChange != 0)
+        {
+            UpdateRailViewport(e.VerticalOffset);
+        }
+    }
+
+    private void QueueRailLayout()
+    {
+        if (!IsLoaded || !IsVisible || _railLayoutOperation?.Status == DispatcherOperationStatus.Pending)
+        {
+            return;
+        }
+
+        _railLayoutOperation = Dispatcher.BeginInvoke(UpdateRailLayout, DispatcherPriority.Render);
+    }
+
+    private void UpdateRailLayout()
+    {
+        _railLayoutOperation = null;
+        if (!IsVisible) return;
+        if (_baseBodyViewport is not { ActualHeight: > 0 } left
+            || _mineBodyViewport is not { ActualHeight: > 0 } right
+            || _mineScrollViewer is null || _baseScrollViewer is null)
+        {
+            SetRailEnabled(false);
+            return;
+        }
+
+        var leftBody = left.TransformToAncestor(BaseTextGrid).TransformBounds(new Rect(left.RenderSize));
+        var rightBody = right.TransformToAncestor(MineTextGrid).TransformBounds(new Rect(right.RenderSize));
+        var top = Math.Max(leftBody.Top, rightBody.Top);
+        var bottom = Math.Min(leftBody.Bottom, rightBody.Bottom);
+        if (top < 0 || bottom <= top)
+        {
+            SetRailEnabled(false);
+            return;
+        }
+
+        var margin = new Thickness(0, top, 0, Math.Max(0, MineTextGrid.ActualHeight - bottom));
+        if (VerticalRail.Margin != margin)
+        {
+            VerticalRail.Margin = margin;
+        }
+        SetRailEnabled(true);
+        UpdateRailViewport();
+    }
+
+    private void SetRailEnabled(bool enabled)
+    {
+        _railEnabled = enabled;
+        VerticalRail.SetCurrentValue(VisibilityProperty, enabled ? Visibility.Visible : Visibility.Collapsed);
+        var visibility = enabled ? ScrollBarVisibility.Hidden : ScrollBarVisibility.Auto;
+        if (ScrollViewer.GetVerticalScrollBarVisibility(BaseTextGrid) != visibility)
+        {
+            ScrollViewer.SetVerticalScrollBarVisibility(BaseTextGrid, visibility);
+            ScrollViewer.SetVerticalScrollBarVisibility(MineTextGrid, visibility);
+        }
+        if (!enabled)
+        {
+            VerticalRail.CancelViewportDrag();
+            RailPreviewPopup.IsOpen = false;
+        }
+    }
+
+    private void UpdateRailViewport(double? offset = null)
+    {
+        if (_railEnabled && _mineScrollViewer is { } scroll)
+        {
+            VerticalRail.UpdateViewport(scroll.ExtentHeight, scroll.ViewportHeight, offset ?? scroll.VerticalOffset);
+        }
+    }
+
+    private void UpdateRailMarkers()
+    {
+        var rows = _viewModel?.TextRows;
+        if (rows is null || rows.Count == 0)
+        {
+            VerticalRail.UpdateMarkers([]);
+            VerticalRail.UpdateSelection(null);
+            return;
+        }
+
+        var markers = new List<ComparisonRailMarker>();
+        var total = (double)rows.Count;
+        for (var index = 0; index < rows.Count; index++)
+        {
+            var row = rows[index];
+            if (row.Kind == DiffKind.Unchanged || row.IsCollapsed) continue;
+            markers.Add(new ComparisonRailMarker(
+                row.StableId,
+                row.Kind,
+                (index + 0.5) / total,
+                index));
+        }
+
+        VerticalRail.UpdateMarkers(markers);
+        VerticalRail.UpdateSelection(_viewModel?.SelectedTextRow?.StableId);
+    }
+
+    private void ScrollFromRail(double offset)
+    {
+        var target = Math.Floor(offset);
+        try
+        {
+            _isSynchronizingScroll = true;
+            _baseScrollViewer?.ScrollToVerticalOffset(target);
+            _mineScrollViewer?.ScrollToVerticalOffset(target);
+        }
+        finally
+        {
+            _isSynchronizingScroll = false;
+        }
+
+        UpdateRailViewport(target);
+    }
+
+    private void ScrollRailByWheel(int delta)
+    {
+        if (_mineScrollViewer is not { } scroll || delta == 0) return;
+        var lines = SystemParameters.WheelScrollLines;
+        const int wheelStep = 120;
+        var unit = lines < 0 ? 1 : lines;
+        var movement = (long)delta * unit + _railWheelRemainder;
+        var steps = movement / wheelStep;
+        _railWheelRemainder = (int)(movement % wheelStep);
+        for (var step = 0L; step < Math.Abs(steps); step++)
+        {
+            if (lines < 0)
+            {
+                if (steps > 0) scroll.PageUp();
+                else scroll.PageDown();
+            }
+            else if (steps > 0) scroll.LineUp();
+            else scroll.LineDown();
+        }
+    }
+
+    private void SelectRailMarker(ComparisonRailMarker marker)
+    {
+        if (_viewModel is not { } viewModel) return;
+        var rows = viewModel.TextRows;
+        if ((uint)marker.Index >= (uint)rows.Count) return;
+        viewModel.SelectedTextRow = rows[marker.Index];
+        ScrollSelectedRowIntoView();
+    }
+
+    private void ShowRailPreview(ComparisonRailMarker? marker, double y)
+    {
+        if (!IsVisible || marker is not { } hit || _viewModel is not { } viewModel)
+        {
+            RailPreviewPopup.IsOpen = false;
+            return;
+        }
+
+        var rows = viewModel.TextRows;
+        if ((uint)hit.Index >= (uint)rows.Count)
+        {
+            RailPreviewPopup.IsOpen = false;
+            return;
+        }
+
+        var row = rows[hit.Index];
+        RailPreviewAddress.Text = !string.IsNullOrWhiteSpace(row.Path)
+            ? row.Path
+            : $"{row.OldLineNumberText} ↔ {row.NewLineNumberText}";
+        RailPreviewKind.Text = row.KindLabel;
+        RailBasePreview.Text = PreviewText(row.OldText);
+        RailMinePreview.Text = PreviewText(row.NewText);
+        RailPreviewPopup.VerticalOffset = Math.Clamp(y * VerticalRail.ReadingScale - 46,
+            0, Math.Max(0, VerticalRail.ActualHeight * VerticalRail.ReadingScale - 124));
+        RailPreviewPopup.IsOpen = true;
+    }
+
+    private static string PreviewText(string value)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return Strings.OverviewEmpty;
+        var compact = value.Replace('\t', ' ').Replace('\r', ' ').Replace('\n', ' ').Trim();
+        const int limit = 180;
+        if (compact.Length <= limit) return compact;
+        var cut = char.IsHighSurrogate(compact[limit - 1]) ? limit - 1 : limit;
+        return compact[..cut] + "…";
     }
 
     private void SynchronizeScroll(
@@ -170,51 +391,9 @@ public partial class TextDiffView : UserControl, IComparisonPaneFocusTarget
             return;
         }
 
-        if (Math.Abs(e.VerticalChange) <= double.Epsilon
-            && Math.Abs(e.HorizontalChange) <= double.Epsilon)
-        {
-            return;
-        }
-
-        _pendingScrollTarget = target;
-        if (Math.Abs(e.VerticalChange) > double.Epsilon)
-        {
-            _pendingVerticalScroll = true;
-            _pendingVerticalOffset = e.VerticalOffset;
-        }
-
-        if (Math.Abs(e.HorizontalChange) > double.Epsilon)
-        {
-            _pendingHorizontalScroll = true;
-            _pendingHorizontalOffset = e.HorizontalOffset;
-        }
-
-        if (_scrollOperation?.Status == DispatcherOperationStatus.Pending)
-        {
-            return;
-        }
-
-        // ScrollChanged may arrive once per mouse-wheel tick or once per
-        // scrollbar pixel. Apply the latest pair only once at Render priority
-        // so both grids are laid out together instead of thrashing each other.
-        _scrollOperation = Dispatcher.BeginInvoke(
-            ApplyPendingScroll,
-            DispatcherPriority.Render);
-    }
-
-    private void ApplyPendingScroll()
-    {
-        _scrollOperation = null;
-        var target = _pendingScrollTarget;
-        var applyVertical = _pendingVerticalScroll;
-        var applyHorizontal = _pendingHorizontalScroll;
-        var verticalOffset = _pendingVerticalOffset;
-        var horizontalOffset = _pendingHorizontalOffset;
-        _pendingScrollTarget = null;
-        _pendingVerticalScroll = false;
-        _pendingHorizontalScroll = false;
-
-        if (target is null)
+        var verticalChanged = Math.Abs(e.VerticalChange) > double.Epsilon;
+        var horizontalChanged = Math.Abs(e.HorizontalChange) > double.Epsilon;
+        if (!verticalChanged && !horizontalChanged)
         {
             return;
         }
@@ -222,16 +401,16 @@ public partial class TextDiffView : UserControl, IComparisonPaneFocusTarget
         try
         {
             _isSynchronizingScroll = true;
-            if (applyVertical
-                && Math.Abs(target.VerticalOffset - verticalOffset) > 0.1)
+            if (verticalChanged
+                && Math.Abs(target.VerticalOffset - e.VerticalOffset) > 0.1)
             {
-                target.ScrollToVerticalOffset(verticalOffset);
+                target.ScrollToVerticalOffset(e.VerticalOffset);
             }
 
-            if (applyHorizontal
-                && Math.Abs(target.HorizontalOffset - horizontalOffset) > 0.1)
+            if (horizontalChanged
+                && Math.Abs(target.HorizontalOffset - e.HorizontalOffset) > 0.1)
             {
-                target.ScrollToHorizontalOffset(horizontalOffset);
+                target.ScrollToHorizontalOffset(e.HorizontalOffset);
             }
         }
         finally

@@ -19,10 +19,35 @@ internal sealed record SpreadsheetComparison(
 /// </summary>
 internal static class SpreadsheetDiffEngine
 {
-    private static readonly string[] SingleLetterColumns =
-        Enumerable.Range('A', 26).Select(letter => ((char)letter).ToString()).ToArray();
+    private static readonly string[] ColumnLetters = CreateColumnLetters(1024);
     private static readonly CompositeFormat FormulaDetailsFormat =
         CompositeFormat.Parse(ExcelStrings.AdapterFormulaDetailsFormat);
+
+    private static string[] CreateColumnLetters(int count)
+    {
+        var result = new string[count];
+        for (var index = 0; index < count; index++)
+        {
+            result[index] = ComputeColumnLetter(index);
+        }
+
+        return result;
+    }
+
+    private static string ComputeColumnLetter(int zeroBasedColumn)
+    {
+        Span<char> buffer = stackalloc char[4];
+        var position = buffer.Length;
+        var column = zeroBasedColumn;
+        do
+        {
+            buffer[--position] = (char)('A' + (column % 26));
+            column = (column / 26) - 1;
+        }
+        while (column >= 0);
+
+        return new string(buffer[position..]);
+    }
 
     public static SpreadsheetComparison Compare(
         ExcelLogicalWorkbook oldWorkbook,
@@ -43,17 +68,29 @@ internal static class SpreadsheetDiffEngine
             .Concat(newWorkbook.Warnings)
             .Distinct(StringComparer.Ordinal)
             .ToList();
+        var deferredSheets = logicalMapping ? new List<DeferredSheetNodeSource>(sheetPairs.Count) : null;
+        var unchangedPacked = logicalMapping ? new List<ulong>() : null;
         long totalGridCells = 0;
 
-        foreach (var pair in sheetPairs)
+        foreach (var rawPair in sheetPairs)
         {
             cancellationToken.ThrowIfCancellationRequested();
+            var pair = TrimTrailingEmptyRows(rawPair, options.CompareFormatting);
             var sectionName = pair.NewSheet?.Name ?? pair.OldSheet!.Name;
             sections.Add(sectionName);
             if (logicalMapping)
             {
-                var mapped = LogicalSpreadsheetComparer.Compare(pair, options, fileName, warnings,
-                    totalGridCells, cancellationToken);
+                var sheetIndex = deferredSheets!.Count;
+                var mapped = LogicalSpreadsheetComparer.Compare(
+                    pair,
+                    options,
+                    fileName,
+                    warnings,
+                    totalGridCells,
+                    sheetIndex,
+                    unchangedPacked!,
+                    cancellationToken);
+                deferredSheets.Add(mapped.DeferredSource);
                 totalGridCells += (long)mapped.Section.Rows.Count * mapped.Section.Columns.Count;
                 var metadataStart = nodes.Count;
                 AppendSheetDiff(pair, [], options, nodes, cancellationToken);
@@ -63,7 +100,7 @@ internal static class SpreadsheetDiffEngine
                 tabularSections.Add(mapped.Section);
                 continue;
             }
-            var columns = CreateColumns(pair);
+            var columns = CreateColumns(pair, options.CompareFormatting);
             // Check the input rectangle before row alignment, then account
             // for insertion/deletion placeholders before allocating cells.
             SpreadsheetGridBudget.Validate(
@@ -95,7 +132,41 @@ internal static class SpreadsheetDiffEngine
             warnings.Add(ExcelStrings.AdapterFormulaWarning);
         }
 
-        return new SpreadsheetComparison(nodes, sections, tabularSections, warnings);
+        IReadOnlyList<DiffNode> resultNodes = unchangedPacked is { Count: > 0 }
+            ? new DeferredSpreadsheetNodeList(nodes, deferredSheets!.ToArray(), unchangedPacked.ToArray())
+            : nodes;
+
+        return new SpreadsheetComparison(resultNodes, sections, tabularSections, warnings);
+    }
+
+    public static string BuildRowSignature(ExcelCellRow cells)
+    {
+        if (cells.Count == 0)
+        {
+            return string.Empty;
+        }
+
+        var builder = new StringBuilder();
+        foreach (var cell in cells.Values)
+        {
+            if (string.IsNullOrEmpty(cell.DisplayValue) && cell.Formula is null)
+            {
+                continue;
+            }
+
+            if (builder.Length > 0)
+            {
+                builder.Append('\u001f');
+            }
+
+            builder.Append(cell.Column)
+                .Append(':')
+                .Append(Normalize(cell.DisplayValue))
+                .Append(':')
+                .Append(Normalize(cell.Formula));
+        }
+
+        return builder.ToString();
     }
 
     public static string BuildRowSignature(IEnumerable<ExcelCell> cells)
@@ -103,7 +174,7 @@ internal static class SpreadsheetDiffEngine
         return string.Join(
             "\u001f",
             cells
-                .OrderBy(cell => cell.Column, StringComparer.OrdinalIgnoreCase)
+                .OrderBy(cell => cell.ColumnNumber)
                 .Where(cell => !string.IsNullOrEmpty(cell.DisplayValue) || cell.Formula is not null)
                 .Select(cell =>
                     $"{cell.Column}:{Normalize(cell.DisplayValue)}:{Normalize(cell.Formula)}"));
@@ -127,7 +198,18 @@ internal static class SpreadsheetDiffEngine
         if (length == 0) return address;
         if (length == 1 && char.ToUpperInvariant(address[0]) is >= 'A' and <= 'Z' and var letter)
         {
-            return SingleLetterColumns[letter - 'A'];
+            return ColumnLetters[letter - 'A'];
+        }
+
+        if (length == 2
+            && char.ToUpperInvariant(address[0]) is >= 'A' and <= 'Z' and var first
+            && char.ToUpperInvariant(address[1]) is >= 'A' and <= 'Z' and var second)
+        {
+            var zeroBased = ((first - 'A' + 1) * 26) + (second - 'A');
+            if ((uint)zeroBased < (uint)ColumnLetters.Length)
+            {
+                return ColumnLetters[zeroBased];
+            }
         }
 
         return address[..length].ToUpperInvariant();
@@ -135,16 +217,12 @@ internal static class SpreadsheetDiffEngine
 
     public static string GetColumnLetter(int zeroBasedColumn)
     {
-        var name = string.Empty;
-        var column = zeroBasedColumn;
-        do
+        if ((uint)zeroBasedColumn < (uint)ColumnLetters.Length)
         {
-            name = (char)('A' + (column % 26)) + name;
-            column = (column / 26) - 1;
+            return ColumnLetters[zeroBasedColumn];
         }
-        while (column >= 0);
 
-        return name;
+        return ComputeColumnLetter(zeroBasedColumn);
     }
 
     private static string Normalize(string? value)
@@ -238,11 +316,17 @@ internal static class SpreadsheetDiffEngine
         CancellationToken cancellationToken)
     {
         var sectionName = pair.NewSheet?.Name ?? pair.OldSheet!.Name;
+        var columnNumbers = new int[columns.Length];
+        for (var index = 0; index < columns.Length; index++)
+        {
+            columnNumbers[index] = SpreadsheetGridBudget.ColumnNumber(columns[index]);
+        }
+
         var rows = new List<TabularDiffRow>(rowMatches.Count);
         foreach (var match in rowMatches)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            rows.Add(CreateTabularRow(sectionName, match, columns, options.CompareFormatting));
+            rows.Add(CreateTabularRow(sectionName, match, columns, columnNumbers, options.CompareFormatting));
         }
 
         return new TabularDiffSection
@@ -253,82 +337,201 @@ internal static class SpreadsheetDiffEngine
         };
     }
 
-    private static string[] CreateColumns(SheetPair pair)
+    private static string[] CreateColumns(SheetPair pair, bool compareFormatting)
     {
-        var present = (pair.OldSheet?.Rows ?? [])
-            .SelectMany(row => row.Cells.Keys)
-            .Union(
-                (pair.NewSheet?.Rows ?? [])
-                    .SelectMany(row => row.Cells.Keys),
-                StringComparer.OrdinalIgnoreCase)
-            .Select(SpreadsheetGridBudget.ColumnNumber)
-            .ToArray();
-        if (present.Length == 0)
+        var first = int.MaxValue;
+        var last = 0;
+        GetColumnBounds(pair.OldSheet, compareFormatting, ref first, ref last);
+        GetColumnBounds(pair.NewSheet, compareFormatting, ref first, ref last);
+
+        if (last == 0)
         {
             return (pair.OldSheet?.Rows.Count ?? 0) + (pair.NewSheet?.Rows.Count ?? 0) > 0 ? ["A"] : [];
         }
 
-        var first = present.Min();
-        var last = present.Max();
         SpreadsheetGridBudget.Validate(0, last - first + 1, 0);
-        return Enumerable.Range(first - 1, last - first + 1).Select(GetColumnLetter).ToArray();
+        var result = new string[last - first + 1];
+        for (var index = 0; index < result.Length; index++)
+        {
+            result[index] = GetColumnLetter(first - 1 + index);
+        }
+
+        return result;
+    }
+
+    internal static void GetColumnBounds(
+        ExcelSheet? sheet,
+        bool compareFormatting,
+        ref int first,
+        ref int last)
+    {
+        if (sheet is null)
+        {
+            return;
+        }
+
+        foreach (var row in sheet.Rows)
+        {
+            if (row.Cells.Count == 0)
+            {
+                continue;
+            }
+
+            if (compareFormatting)
+            {
+                if (row.Cells.MinColumn < first) first = row.Cells.MinColumn;
+                if (row.Cells.MaxColumn > last) last = row.Cells.MaxColumn;
+                continue;
+            }
+
+            foreach (var cell in row.Cells.Values)
+            {
+                if (IsEmptyCell(cell, compareFormatting: false))
+                {
+                    continue;
+                }
+
+                if (cell.ColumnNumber < first) first = cell.ColumnNumber;
+                if (cell.ColumnNumber > last) last = cell.ColumnNumber;
+            }
+        }
+    }
+
+    private static SheetPair TrimTrailingEmptyRows(SheetPair pair, bool compareFormatting)
+    {
+        if (compareFormatting)
+        {
+            return pair;
+        }
+
+        var keepThrough = Math.Max(
+            LastSignificantRowIndex(pair.OldSheet),
+            LastSignificantRowIndex(pair.NewSheet));
+        var oldSheet = TrimSheetRows(pair.OldSheet, keepThrough);
+        var newSheet = TrimSheetRows(pair.NewSheet, keepThrough);
+        return ReferenceEquals(oldSheet, pair.OldSheet) && ReferenceEquals(newSheet, pair.NewSheet)
+            ? pair
+            : pair with { OldSheet = oldSheet, NewSheet = newSheet };
+    }
+
+    private static uint LastSignificantRowIndex(ExcelSheet? sheet)
+    {
+        if (sheet is null)
+        {
+            return 0;
+        }
+
+        for (var index = sheet.Rows.Count - 1; index >= 0; index--)
+        {
+            var row = sheet.Rows[index];
+            if (HasSignificantContent(row, compareFormatting: false))
+            {
+                return row.RowIndex;
+            }
+        }
+
+        return 0;
+    }
+
+    private static ExcelSheet? TrimSheetRows(ExcelSheet? sheet, uint keepThrough)
+    {
+        if (sheet is null || sheet.Rows.Count == 0)
+        {
+            return sheet;
+        }
+
+        if (sheet.Rows[^1].RowIndex <= keepThrough)
+        {
+            return sheet;
+        }
+
+        var count = sheet.Rows.Count;
+        while (count > 0 && sheet.Rows[count - 1].RowIndex > keepThrough)
+        {
+            count--;
+        }
+
+        if (count == 0)
+        {
+            return sheet with { Rows = [] };
+        }
+
+        var trimmed = new ExcelRow[count];
+        for (var index = 0; index < count; index++)
+        {
+            trimmed[index] = sheet.Rows[index];
+        }
+
+        return sheet with { Rows = trimmed };
+    }
+
+    internal static bool HasSignificantContent(ExcelRow row, bool compareFormatting)
+    {
+        if (row.Hidden)
+        {
+            return true;
+        }
+
+        foreach (var cell in row.Cells.Values)
+        {
+            if (!IsEmptyCell(cell, compareFormatting))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static TabularDiffRow CreateTabularRow(
         string sectionName,
         SequenceMatch<ExcelRow> match,
         string[] columns,
+        int[] columnNumbers,
         bool compareFormatting)
     {
         var oldRow = match.OldItem;
         var newRow = match.NewItem;
-        var cells = new List<TabularDiffCell>(columns.Length);
-        foreach (var column in columns)
+        var oldRowIndex = oldRow is null ? (int?)null : checked((int)oldRow.RowIndex);
+        var newRowIndex = newRow is null ? (int?)null : checked((int)newRow.RowIndex);
+        var cells = new CompactTabularCell[columns.Length];
+        for (var index = 0; index < columns.Length; index++)
         {
-            ExcelCell? oldCell = null;
-            ExcelCell? newCell = null;
-            if (oldRow is not null)
-            {
-                oldRow.Cells.TryGetValue(column, out oldCell);
-            }
-
-            if (newRow is not null)
-            {
-                newRow.Cells.TryGetValue(column, out newCell);
-            }
+            var colNumber = columnNumbers[index];
+            ExcelCell? oldCell = oldRow is not null && oldRow.Cells.TryGetCell(colNumber, out var foundOld)
+                ? foundOld : null;
+            ExcelCell? newCell = newRow is not null && newRow.Cells.TryGetCell(colNumber, out var foundNew)
+                ? foundNew : null;
 
             var kind = DetermineCellKind(
                 oldCell,
                 newCell,
                 compareFormatting);
 
-            cells.Add(new TabularDiffCell
-            {
-                ColumnKey = column,
-                OldAddress = oldCell?.Address ?? (oldRow is null ? null : $"{column}{oldRow.RowIndex}"),
-                NewAddress = newCell?.Address ?? (newRow is null ? null : $"{column}{newRow.RowIndex}"),
-                OldValue = FormatGridCellValue(oldCell),
-                NewValue = FormatGridCellValue(newCell),
-                OldDetails = FormatCellValue(oldCell),
-                NewDetails = FormatCellValue(newCell),
-                Kind = kind
-            });
+            cells[index] = new CompactTabularCell(
+                FormatGridCellValue(oldCell),
+                FormatGridCellValue(newCell),
+                FormatCellValue(oldCell),
+                FormatCellValue(newCell),
+                kind,
+                IsStructuralReferenceAdjustment: false,
+                SpreadsheetCellChange.None);
         }
 
         var rowKind = DetermineRowKind(match, cells);
         return new TabularDiffRow
         {
             StableId = $"table-row:{sectionName}:{oldRow?.RowIndex}:{newRow?.RowIndex}",
-            OldIndex = oldRow is null ? null : checked((int)oldRow.RowIndex),
-            NewIndex = newRow is null ? null : checked((int)newRow.RowIndex),
+            OldIndex = oldRowIndex,
+            NewIndex = newRowIndex,
             Kind = rowKind,
-            Cells = cells
+            Cells = new CompactTabularCellList(cells, columns, columns, columns, oldRowIndex, newRowIndex)
         };
     }
 
     private static DiffKind DetermineRowKind(
         SequenceMatch<ExcelRow> match,
-        IReadOnlyList<TabularDiffCell> cells)
+        CompactTabularCell[] cells)
     {
         if (match.Kind == SequenceMatchKind.Added)
         {
@@ -351,9 +554,9 @@ internal static class SpreadsheetDiffEngine
         var hasAdded = false;
         var hasDeleted = false;
         var hasMoved = false;
-        foreach (var cell in cells)
+        for (var index = 0; index < cells.Length; index++)
         {
-            switch (cell.Kind)
+            switch (cells[index].Kind)
             {
                 case DiffKind.Conflict:
                     hasConflict = true;
@@ -552,13 +755,34 @@ internal static class SpreadsheetDiffEngine
 
         var oldRow = match.OldItem!;
         var newRow = match.NewItem!;
-        var columns = oldRow.Cells.Keys
-            .Union(newRow.Cells.Keys, StringComparer.OrdinalIgnoreCase)
-            .OrderBy(column => column, ColumnNameComparer.Instance);
-        foreach (var column in columns)
+        using var oldEnum = oldRow.Cells.Values.GetEnumerator();
+        using var newEnum = newRow.Cells.Values.GetEnumerator();
+        var hasOld = oldEnum.MoveNext();
+        var hasNew = newEnum.MoveNext();
+        while (hasOld || hasNew)
         {
-            oldRow.Cells.TryGetValue(column, out var oldCell);
-            newRow.Cells.TryGetValue(column, out var newCell);
+            ExcelCell? oldCell;
+            ExcelCell? newCell;
+            if (hasOld && (!hasNew || oldEnum.Current.ColumnNumber < newEnum.Current.ColumnNumber))
+            {
+                oldCell = oldEnum.Current;
+                newCell = null;
+                hasOld = oldEnum.MoveNext();
+            }
+            else if (hasNew && (!hasOld || newEnum.Current.ColumnNumber < oldEnum.Current.ColumnNumber))
+            {
+                oldCell = null;
+                newCell = newEnum.Current;
+                hasNew = newEnum.MoveNext();
+            }
+            else
+            {
+                oldCell = oldEnum.Current;
+                newCell = newEnum.Current;
+                hasOld = oldEnum.MoveNext();
+                hasNew = newEnum.MoveNext();
+            }
+
             var kind = DetermineCellKind(oldCell, newCell, options.CompareFormatting);
 
             if (!options.IncludeUnchanged && kind == DiffKind.Unchanged)
@@ -631,8 +855,8 @@ internal static class SpreadsheetDiffEngine
             Kind = kind,
             OldValue = FormatCellValue(oldCell),
             NewValue = FormatCellValue(newCell),
-            OldIndex = TryGetRowIndex(oldAddress),
-            NewIndex = TryGetRowIndex(newAddress),
+            OldIndex = oldCell?.RowNumber,
+            NewIndex = newCell?.RowNumber,
             SectionKey = newSheetName,
             Metadata = metadata
         };
@@ -644,8 +868,8 @@ internal static class SpreadsheetDiffEngine
         bool compareFormatting)
     {
         if (IsEmptyCell(oldCell, compareFormatting) && IsEmptyCell(newCell, compareFormatting)
-            && (!compareFormatting || oldCell is null || newCell is null
-                || string.Equals(oldCell.StyleSignature, newCell.StyleSignature, StringComparison.Ordinal)))
+            && (!compareFormatting || oldCell is not { } oldEmpty || newCell is not { } newEmpty
+                || string.Equals(oldEmpty.StyleSignature, newEmpty.StyleSignature, StringComparison.Ordinal)))
         {
             return DiffKind.Unchanged;
         }
@@ -655,35 +879,40 @@ internal static class SpreadsheetDiffEngine
             return DiffKind.Unchanged;
         }
 
-        if (oldCell is null)
+        if (oldCell is not { } left)
         {
             return DiffKind.Added;
         }
 
-        if (newCell is null)
+        if (newCell is not { } right)
         {
             return DiffKind.Deleted;
         }
 
         var equal = string.Equals(
-                oldCell.DisplayValue,
-                newCell.DisplayValue,
+                left.DisplayValue,
+                right.DisplayValue,
                 StringComparison.Ordinal)
-            && string.Equals(oldCell.Formula, newCell.Formula, StringComparison.Ordinal)
-            && string.Equals(oldCell.DataType, newCell.DataType, StringComparison.Ordinal)
-            && string.Equals(oldCell.Comment, newCell.Comment, StringComparison.Ordinal)
+            && string.Equals(left.Formula, right.Formula, StringComparison.Ordinal)
+            && string.Equals(left.DataType, right.DataType, StringComparison.Ordinal)
+            && string.Equals(left.Comment, right.Comment, StringComparison.Ordinal)
             && (!compareFormatting || string.Equals(
-                oldCell.StyleSignature, newCell.StyleSignature, StringComparison.Ordinal));
+                left.StyleSignature, right.StyleSignature, StringComparison.Ordinal));
         return equal ? DiffKind.Unchanged : DiffKind.Modified;
     }
 
-    private static bool IsEmptyCell(ExcelCell? cell, bool compareFormatting)
+    internal static bool IsEmptyCell(ExcelCell? cell, bool compareFormatting)
     {
-        return cell is null || !cell.PreserveEmpty
-            && string.IsNullOrEmpty(cell.DisplayValue) && cell.Formula is null
-            && string.IsNullOrEmpty(cell.Comment)
+        if (cell is not { } value)
+        {
+            return true;
+        }
+
+        return !value.PreserveEmpty
+            && string.IsNullOrEmpty(value.DisplayValue) && value.Formula is null
+            && string.IsNullOrEmpty(value.Comment)
             && (!compareFormatting || string.Equals(
-                cell.StyleSignature, cell.DefaultStyleSignature, StringComparison.Ordinal));
+                value.StyleSignature, value.DefaultStyleSignature, StringComparison.Ordinal));
     }
 
     private static DiffNode CreateEmptyRowNode(string sheet, SequenceMatch<ExcelRow> match)
@@ -757,87 +986,30 @@ internal static class SpreadsheetDiffEngine
 
     internal static string? FormatCellValue(ExcelCell? cell)
     {
-        if (cell is null)
+        if (cell is not { } value)
         {
             return null;
         }
 
-        return cell.Formula is null
-            ? cell.DisplayValue
+        return value.Formula is null
+            ? value.DisplayValue
             : string.Format(
                 CultureInfo.CurrentCulture,
                 FormulaDetailsFormat,
-                cell.Formula,
-                cell.DisplayValue);
+                value.Formula,
+                value.DisplayValue);
     }
 
     internal static string? FormatGridCellValue(ExcelCell? cell)
     {
-        if (cell is null)
+        if (cell is not { } value)
         {
             return null;
         }
 
-        return cell.Formula is null
-            ? cell.DisplayValue
-            : $"={cell.Formula}";
-    }
-
-    private static int? TryGetRowIndex(string? address)
-    {
-        if (address is null)
-        {
-            return null;
-        }
-
-        var prefixLength = 0;
-        while (prefixLength < address.Length && char.IsLetter(address[prefixLength])) prefixLength++;
-        var row = address.AsSpan(prefixLength);
-        if (!row.IsEmpty && row.IndexOfAnyExceptInRange('0', '9') < 0)
-        {
-            return int.TryParse(row, NumberStyles.None, CultureInfo.InvariantCulture, out var rowIndex)
-                ? rowIndex : null;
-        }
-
-        // Preserve the previous fallback for synthetic/noncanonical addresses.
-        var digits = new string(address.Where(char.IsDigit).ToArray());
-        return int.TryParse(digits, out var value) ? value : null;
-    }
-
-    private sealed class ColumnNameComparer : IComparer<string>
-    {
-        public static ColumnNameComparer Instance { get; } = new();
-
-        public int Compare(string? left, string? right)
-        {
-            if (left is null)
-            {
-                return right is null ? 0 : -1;
-            }
-
-            if (right is null)
-            {
-                return 1;
-            }
-
-            return ColumnNumber(left).CompareTo(ColumnNumber(right));
-        }
-
-        private static int ColumnNumber(string value)
-        {
-            var result = 0;
-            foreach (var character in value.ToUpperInvariant())
-            {
-                if (character is < 'A' or > 'Z')
-                {
-                    continue;
-                }
-
-                result = (result * 26) + (character - 'A' + 1);
-            }
-
-            return result;
-        }
+        return value.Formula is null
+            ? value.DisplayValue
+            : $"={value.Formula}";
     }
 }
 

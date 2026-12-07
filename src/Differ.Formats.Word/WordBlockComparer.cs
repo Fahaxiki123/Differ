@@ -57,7 +57,7 @@ internal static class WordBlockComparer
             });
         }
 
-        AssignChangeGroups(nodes, cancellationToken);
+        AssignChangeGroups(nodes, request.Options, cancellationToken);
         if (!request.Options.IncludeUnchanged) nodes.RemoveAll(node => node.Kind == DiffKind.Unchanged);
         var warnings = oldDocument.Warnings
             .Concat(newDocument.Warnings)
@@ -216,7 +216,7 @@ internal static class WordBlockComparer
 
     private sealed record AlignedBlock(SequenceMatch<WordBlock> Match, string? TableKey, string? TableRow);
 
-    private static void AssignChangeGroups(List<DiffNode> nodes, CancellationToken cancellationToken)
+    private static void AssignChangeGroups(List<DiffNode> nodes, DiffOptions options, CancellationToken cancellationToken)
     {
         var index = 0;
         while (index < nodes.Count)
@@ -236,7 +236,7 @@ internal static class WordBlockComparer
             var rewrite = oldCount > 0 && newCount > 0
                 && Math.Min(oldCount, newCount) * 2 < Math.Max(oldCount, newCount);
             var splitOrMerge = oldCount != newCount && oldCount > 0 && newCount > 0
-                && ConcatenatedTextEqual(nodes, start, index, cancellationToken);
+                && ConcatenatedTextEqual(nodes, start, index, options, cancellationToken);
             if (splitOrMerge || rewrite)
             {
                 Mark(start, index, splitOrMerge ? "split-merge" : "unresolved");
@@ -275,26 +275,57 @@ internal static class WordBlockComparer
         }
     }
 
-    private static bool ConcatenatedTextEqual(List<DiffNode> nodes, int start, int end, CancellationToken cancellationToken)
+    private static bool ConcatenatedTextEqual(
+        List<DiffNode> nodes,
+        int start,
+        int end,
+        DiffOptions options,
+        CancellationToken cancellationToken)
     {
         var left = start;
         var right = start;
         var leftOffset = 0;
         var rightOffset = 0;
-        // Compare through paragraph boundaries without allocating two complete
+        string? leftText = null;
+        string? rightText = null;
+        // Compare normalized paragraph chunks without allocating two complete
         // document strings, including a one-to-many split with many fragments.
         while (true)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            while (left < end && leftOffset == (nodes[left].OldValue?.Length ?? 0)) { left++; leftOffset = 0; }
-            while (right < end && rightOffset == (nodes[right].NewValue?.Length ?? 0)) { right++; rightOffset = 0; }
+            while (left < end && (leftText is null || leftOffset == leftText.Length))
+            {
+                leftText = nodes[left].OldValue is { Length: > 0 } oldRaw
+                    ? Normalize(oldRaw, options)
+                    : string.Empty;
+                leftOffset = 0;
+                if (leftText.Length == 0)
+                {
+                    left++;
+                    leftText = null;
+                }
+            }
+
+            while (right < end && (rightText is null || rightOffset == rightText.Length))
+            {
+                rightText = nodes[right].NewValue is { Length: > 0 } newRaw
+                    ? Normalize(newRaw, options)
+                    : string.Empty;
+                rightOffset = 0;
+                if (rightText.Length == 0)
+                {
+                    right++;
+                    rightText = null;
+                }
+            }
+
             if (left == end || right == end) return left == end && right == end;
-            var leftText = nodes[left].OldValue!;
-            var rightText = nodes[right].NewValue!;
-            var count = Math.Min(leftText.Length - leftOffset, rightText.Length - rightOffset);
+            var count = Math.Min(leftText!.Length - leftOffset, rightText!.Length - rightOffset);
             if (!leftText.AsSpan(leftOffset, count).SequenceEqual(rightText.AsSpan(rightOffset, count))) return false;
             leftOffset += count;
             rightOffset += count;
+            if (leftOffset == leftText.Length) { left++; leftText = null; leftOffset = 0; }
+            if (rightOffset == rightText.Length) { right++; rightText = null; rightOffset = 0; }
         }
     }
 
@@ -327,7 +358,7 @@ internal static class WordBlockComparer
     }
 
     private static bool IsLocation(string key) =>
-        key is "word.tableKey" or "word.tableRow";
+        key is "word.tableKey" or "word.tableRow" or "word.numberingId" or "word.styleName" or "word.outlineLevel";
 
     private static Dictionary<string, string> MergeMetadata(
         IReadOnlyDictionary<string, string>? oldMetadata,

@@ -12,10 +12,14 @@ internal sealed class ComparisonViewportBridge : IDisposable
     private readonly ScrollViewer _scroll;
     private readonly ItemsControl _items;
     private readonly DiffWindowViewModel? _owner;
+    private Panel? _itemsPanel;
     private DispatcherOperation? _update;
     private DispatcherOperation? _center;
     private bool _disposed;
     private readonly int _leadingPinnedItems;
+    private double _lastViewportStart = double.NaN;
+    private double _lastViewportEnd = double.NaN;
+    private int _lastItemCount = -1;
 
     public ComparisonViewportBridge(FrameworkElement view, ScrollViewer scroll, ItemsControl items, int leadingPinnedItems = 0)
     {
@@ -89,8 +93,19 @@ internal sealed class ComparisonViewportBridge : IDisposable
             QueueUpdate();
         }
     }
-    private void OnVisibilityChanged(object sender, DependencyPropertyChangedEventArgs e) => QueueUpdate();
-    private void OnSizeChanged(object sender, SizeChangedEventArgs e) => QueueUpdate();
+    private void OnVisibilityChanged(object sender, DependencyPropertyChangedEventArgs e)
+    {
+        _lastViewportStart = double.NaN;
+        _lastViewportEnd = double.NaN;
+        QueueUpdate();
+    }
+
+    private void OnSizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        _lastViewportStart = double.NaN;
+        _lastViewportEnd = double.NaN;
+        QueueUpdate();
+    }
 
     private void QueueUpdate()
     {
@@ -112,34 +127,107 @@ internal sealed class ComparisonViewportBridge : IDisposable
 
         var first = int.MaxValue;
         var last = -1;
-        foreach (var container in RealizedContainers(_items))
+        var scrollHeight = _scroll.ActualHeight;
+        if (_itemsPanel is null || VisualTreeHelper.GetParent(_itemsPanel) is null)
         {
-            var index = _items.ItemContainerGenerator.IndexFromContainer(container);
-            if (index < 0 || !container.IsVisible || container.ActualHeight <= 0)
-            {
-                continue;
-            }
+            _itemsPanel = FindItemsPanel(_items);
+        }
 
-            var bounds = container.TransformToAncestor(_scroll)
-                .TransformBounds(new Rect(0, 0, container.ActualWidth, container.ActualHeight));
-            if (bounds.Bottom > 0 && bounds.Top < _scroll.ActualHeight)
+        if (_itemsPanel is { } panel)
+        {
+            var children = panel.Children;
+            for (var childIndex = 0; childIndex < children.Count; childIndex++)
             {
-                first = Math.Min(first, index);
-                last = Math.Max(last, index);
+                if (children[childIndex] is FrameworkElement container)
+                {
+                    InspectContainer(container, scrollHeight, ref first, ref last);
+                }
+            }
+        }
+        else
+        {
+            foreach (var container in RealizedContainers(_items))
+            {
+                InspectContainer(container, scrollHeight, ref first, ref last);
             }
         }
 
-        if (last >= first && _items.Items.Count > 0)
+        double start;
+        double end;
+        var itemCount = _items.Items.Count;
+        if (last >= first && itemCount > 0)
         {
-            var overviewCount = Math.Max(_items.Items.Count + _leadingPinnedItems, _owner.DiffRows.Count);
-            _owner.SetOverviewViewport((double)(first + _leadingPinnedItems) / overviewCount, (double)(last + 1 + _leadingPinnedItems) / overviewCount);
+            var overviewCount = Math.Max(itemCount + _leadingPinnedItems, _owner.DiffRows.Count);
+            start = (double)(first + _leadingPinnedItems) / overviewCount;
+            end = (double)(last + 1 + _leadingPinnedItems) / overviewCount;
         }
         else
         {
             var extent = Math.Max(_scroll.ExtentHeight, _scroll.ViewportHeight);
-            _owner.SetOverviewViewport(extent > 0 ? _scroll.VerticalOffset / extent : 0,
-                extent > 0 ? (_scroll.VerticalOffset + _scroll.ViewportHeight) / extent : 1);
+            start = extent > 0 ? _scroll.VerticalOffset / extent : 0;
+            end = extent > 0 ? (_scroll.VerticalOffset + _scroll.ViewportHeight) / extent : 1;
         }
+
+        if (_lastItemCount == itemCount
+            && Math.Abs(start - _lastViewportStart) < 0.0002
+            && Math.Abs(end - _lastViewportEnd) < 0.0002)
+        {
+            return;
+        }
+
+        _lastItemCount = itemCount;
+        _lastViewportStart = start;
+        _lastViewportEnd = end;
+        _owner.SetOverviewViewport(start, end);
+    }
+
+    private void InspectContainer(FrameworkElement container, double scrollHeight, ref int first, ref int last)
+    {
+        if (!container.IsVisible || container.ActualHeight <= 0)
+        {
+            return;
+        }
+
+        var index = _items.ItemContainerGenerator.IndexFromContainer(container);
+        if (index < 0)
+        {
+            return;
+        }
+
+        var bounds = container.TransformToAncestor(_scroll)
+            .TransformBounds(new Rect(0, 0, container.ActualWidth, container.ActualHeight));
+        if (bounds.Bottom > 0 && bounds.Top < scrollHeight)
+        {
+            if (index < first)
+            {
+                first = index;
+            }
+
+            if (index > last)
+            {
+                last = index;
+            }
+        }
+    }
+
+    private static Panel? FindItemsPanel(DependencyObject parent)
+    {
+        for (var index = 0; index < VisualTreeHelper.GetChildrenCount(parent); index++)
+        {
+            var child = VisualTreeHelper.GetChild(parent, index);
+            if (child is ItemsPresenter presenter && VisualTreeHelper.GetChildrenCount(presenter) > 0
+                && VisualTreeHelper.GetChild(presenter, 0) is Panel panel)
+            {
+                return panel;
+            }
+
+            if (FindItemsPanel(child) is { } nested)
+            {
+                return nested;
+            }
+        }
+
+        return null;
     }
 
     private static IEnumerable<FrameworkElement> RealizedContainers(DependencyObject parent)

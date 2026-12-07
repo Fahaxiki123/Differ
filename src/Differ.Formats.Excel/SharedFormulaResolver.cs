@@ -3,7 +3,6 @@ using System.Text;
 using System.Text.RegularExpressions;
 using Differ.Core.Security;
 using Differ.Formats.Excel.Resources;
-using DocumentFormat.OpenXml.Spreadsheet;
 
 namespace Differ.Formats.Excel;
 
@@ -14,71 +13,73 @@ namespace Differ.Formats.Excel;
 /// </summary>
 internal sealed partial class SharedFormulaResolver
 {
-    private readonly Dictionary<uint, (string Address, string Formula, string Range)> masters = [];
+    private readonly record struct MasterFormula(
+        int OriginColumn,
+        int OriginRow,
+        int StartColumn,
+        int StartRow,
+        int EndColumn,
+        int EndRow,
+        string Formula);
 
-    public SharedFormulaResolver(IEnumerable<Cell> cells)
+    private readonly Dictionary<uint, MasterFormula> masters = [];
+
+    public bool HasMasters => masters.Count > 0;
+
+    public void RegisterMaster(uint index, string? address, string? formula, string? range)
     {
-        foreach (var cell in cells)
+        if (string.IsNullOrEmpty(address)
+            || string.IsNullOrEmpty(formula)
+            || string.IsNullOrEmpty(range))
         {
-            if (cell.CellFormula is not { } formula
-                || formula.FormulaType?.Value != CellFormulaValues.Shared
-                || string.IsNullOrEmpty(formula.Text))
-            {
-                continue;
-            }
+            throw InvalidFormula();
+        }
 
-            if (formula.SharedIndex?.Value is not { } index
-                || cell.CellReference?.Value is not { } address
-                || formula.Reference?.Value is not { } range
-                || !masters.TryAdd(index, (address, formula.Text, range)))
-            {
-                throw InvalidFormula();
-            }
+        var origin = SpreadsheetGridBudget.ParseAddress(address);
+        var parts = range.Split(':');
+        if (parts.Length is < 1 or > 2)
+        {
+            throw InvalidFormula();
+        }
+
+        var start = SpreadsheetGridBudget.ParseAddress(parts[0]);
+        var end = SpreadsheetGridBudget.ParseAddress(parts[^1]);
+        if (!masters.TryAdd(index, new MasterFormula(
+            origin.Column, origin.Row, start.Column, start.Row, end.Column, end.Row, formula)))
+        {
+            throw InvalidFormula();
         }
     }
 
-    public string? Resolve(Cell cell)
+    public bool TryResolveShared(uint index, int targetColumn, int targetRow, out string formula)
     {
-        if (cell.CellFormula is not { } formula)
+        if (!masters.TryGetValue(index, out var master))
         {
-            return null;
+            formula = string.Empty;
+            return false;
         }
 
-        if (formula.FormulaType?.Value != CellFormulaValues.Shared)
-        {
-            if (string.IsNullOrEmpty(formula.Text))
-            {
-                throw InvalidFormula();
-            }
-
-            return formula.Text;
-        }
-
-        if (formula.SharedIndex?.Value is not { } index
-            || !masters.TryGetValue(index, out var master)
-            || cell.CellReference?.Value is not { } address)
+        if (targetColumn < master.StartColumn || targetColumn > master.EndColumn
+            || targetRow < master.StartRow || targetRow > master.EndRow)
         {
             throw InvalidFormula();
         }
 
-        var origin = SpreadsheetGridBudget.ParseAddress(master.Address);
-        var target = SpreadsheetGridBudget.ParseAddress(address);
-        var range = master.Range.Split(':');
-        if (range.Length is < 1 or > 2)
-        {
-            throw InvalidFormula();
-        }
-
-        var start = SpreadsheetGridBudget.ParseAddress(range[0]);
-        var end = SpreadsheetGridBudget.ParseAddress(range[^1]);
-        if (target.Column < start.Column || target.Column > end.Column
-            || target.Row < start.Row || target.Row > end.Row)
-        {
-            throw InvalidFormula();
-        }
-
-        return Translate(master.Formula, target.Column - origin.Column, target.Row - origin.Row);
+        formula = Translate(master.Formula, targetColumn - master.OriginColumn, targetRow - master.OriginRow);
+        return true;
     }
+
+    public string ResolveSharedOrThrow(uint index, int targetColumn, int targetRow)
+    {
+        if (!TryResolveShared(index, targetColumn, targetRow, out var formula))
+        {
+            throw InvalidFormula();
+        }
+
+        return formula;
+    }
+
+    public static StructuralParseException CreateInvalidFormulaException() => InvalidFormula();
 
     private static string Translate(string formula, int columnOffset, int rowOffset)
     {

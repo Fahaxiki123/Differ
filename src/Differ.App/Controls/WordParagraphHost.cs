@@ -10,9 +10,10 @@ using Differ.Core.Models;
 namespace Differ.App.Controls;
 
 /// <summary>
-/// Most Word paragraphs need only TextBlock. Instantiate a FlowDocument only
-/// for a real first-line offset or explicit character-selection interaction.
-/// There is no collapsed RichTextBox in the ordinary virtualized row template.
+/// Ordinary and indented Word paragraphs use lightweight read-only presenters
+/// (TextBlock for zero indent, TextFormatter for positive/hanging indent).
+/// A RichTextBox FlowDocument is created only when the user explicitly requests
+/// in-paragraph character selection, and released on recycle.
 /// </summary>
 public sealed class WordParagraphHost : ContentControl
 {
@@ -29,6 +30,7 @@ public sealed class WordParagraphHost : ContentControl
     public static readonly DependencyProperty TextAlignmentProperty = DependencyProperty.Register(nameof(TextAlignment),
         typeof(TextAlignment), typeof(WordParagraphHost), new PropertyMetadata(TextAlignment.Left, OnLayoutChanged));
     private WordInlineDiffTextBlock? _plain;
+    private WordIndentedTextElement? _indented;
     private WordParagraphPresenter? _rich;
     private bool _selectingCharacters;
 
@@ -40,13 +42,19 @@ public sealed class WordParagraphHost : ContentControl
         ToolTip = WordReviewStrings.SelectCharactersHint;
         PreviewMouseLeftButtonDown += OnMouseDown;
         PreviewKeyDown += OnKeyDown;
+        Loaded += (_, _) =>
+        {
+            if (Content is null)
+            {
+                ApplyContent();
+            }
+        };
         Unloaded += (_, _) =>
         {
             if (!_selectingCharacters) return;
             _selectingCharacters = false;
             ApplyContent();
         };
-        ApplyContent();
     }
 
     public IReadOnlyList<InlineDiffSegment>? Segments { get => (IReadOnlyList<InlineDiffSegment>?)GetValue(SegmentsProperty); set => SetValue(SegmentsProperty, value); }
@@ -91,12 +99,47 @@ public sealed class WordParagraphHost : ContentControl
         host.ApplyContent();
     }
 
-    private static void OnLayoutChanged(DependencyObject value, DependencyPropertyChangedEventArgs args) => ((WordParagraphHost)value).ApplyContent();
+    private static void OnLayoutChanged(DependencyObject value, DependencyPropertyChangedEventArgs args)
+    {
+        var host = (WordParagraphHost)value;
+        if (args.Property == FirstLineIndentProperty || host.Content is null)
+        {
+            host.ApplyContent();
+            return;
+        }
+
+        if (host._selectingCharacters && host._rich is not null)
+        {
+            if (args.Property == LineHeightProperty && host._rich.LineHeight != host.LineHeight)
+                host._rich.LineHeight = host.LineHeight;
+            else if (args.Property == TextAlignmentProperty && host._rich.TextAlignment != host.TextAlignment)
+                host._rich.TextAlignment = host.TextAlignment;
+        }
+        else if (ReferenceEquals(host.Content, host._indented) && host._indented is not null)
+        {
+            if (args.Property == LineHeightProperty && host._indented.LineHeight != host.LineHeight)
+                host._indented.LineHeight = host.LineHeight;
+            else if (args.Property == TextAlignmentProperty && host._indented.TextAlignment != host.TextAlignment)
+                host._indented.TextAlignment = host.TextAlignment;
+        }
+        else if (ReferenceEquals(host.Content, host._plain) && host._plain is not null)
+        {
+            if (args.Property == LineHeightProperty && host._plain.LineHeight != host.LineHeight)
+                host._plain.LineHeight = host.LineHeight;
+            else if (args.Property == TextAlignmentProperty && host._plain.TextAlignment != host.TextAlignment)
+                host._plain.TextAlignment = host.TextAlignment;
+        }
+    }
+
     private static void OnAppearanceChanged(DependencyObject value, DependencyPropertyChangedEventArgs args) => ((WordParagraphHost)value).ApplyAppearance();
 
     private void ApplyContent()
     {
-        if (Math.Abs(FirstLineIndent) > 0.01 || _selectingCharacters)
+        var lineHeight = LineHeight;
+        var textAlignment = TextAlignment;
+        var firstLineIndent = FirstLineIndent;
+        var segments = Segments;
+        if (_selectingCharacters)
         {
             if (_rich is null)
             {
@@ -104,19 +147,29 @@ public sealed class WordParagraphHost : ContentControl
                 // RichTextBox's default style overrides the foreground inherited from the host.
                 _rich.SetBinding(ForegroundProperty, new Binding(nameof(Foreground)) { Source = this, Mode = BindingMode.OneWay });
             }
-            _rich.LineHeight = LineHeight;
-            _rich.TextAlignment = TextAlignment;
-            _rich.FirstLineIndent = FirstLineIndent;
-            _rich.Segments = Segments;
-            Content = _rich;
+            if (_rich.LineHeight != lineHeight) _rich.LineHeight = lineHeight;
+            if (_rich.TextAlignment != textAlignment) _rich.TextAlignment = textAlignment;
+            if (_rich.FirstLineIndent != firstLineIndent) _rich.FirstLineIndent = firstLineIndent;
+            if (!ReferenceEquals(_rich.Segments, segments)) _rich.Segments = segments;
+            if (!ReferenceEquals(Content, _rich)) Content = _rich;
+        }
+        else if (Math.Abs(firstLineIndent) > 0.01)
+        {
+            _indented ??= new WordIndentedTextElement { VerticalAlignment = VerticalAlignment.Top };
+            if (_indented.LineHeight != lineHeight) _indented.LineHeight = lineHeight;
+            if (_indented.TextAlignment != textAlignment) _indented.TextAlignment = textAlignment;
+            if (_indented.FirstLineIndent != firstLineIndent) _indented.FirstLineIndent = firstLineIndent;
+            if (!ReferenceEquals(_indented.Segments, segments)) _indented.Segments = segments;
+            if (!ReferenceEquals(Content, _indented)) Content = _indented;
+            _rich = null;
         }
         else
         {
             _plain ??= new WordInlineDiffTextBlock { TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Top };
-            _plain.LineHeight = LineHeight;
-            _plain.TextAlignment = TextAlignment;
-            _plain.Segments = Segments;
-            Content = _plain;
+            if (_plain.LineHeight != lineHeight) _plain.LineHeight = lineHeight;
+            if (_plain.TextAlignment != textAlignment) _plain.TextAlignment = textAlignment;
+            if (!ReferenceEquals(_plain.Segments, segments)) _plain.Segments = segments;
+            if (!ReferenceEquals(Content, _plain)) Content = _plain;
             // Release the document, text editor services and undo/selection
             // objects when the virtualized host switches to another paragraph.
             _rich = null;
@@ -126,7 +179,22 @@ public sealed class WordParagraphHost : ContentControl
 
     private void ApplyAppearance()
     {
-        if (_rich is not null) { _rich.DiffKind = DiffKind; _rich.Side = Side; }
-        else if (_plain is not null) { _plain.DiffKind = DiffKind; _plain.Side = Side; }
+        var kind = DiffKind;
+        var side = Side;
+        if (_rich is not null)
+        {
+            if (_rich.DiffKind != kind) _rich.DiffKind = kind;
+            if (_rich.Side != side) _rich.Side = side;
+        }
+        else if (ReferenceEquals(Content, _indented) && _indented is not null)
+        {
+            if (_indented.DiffKind != kind) _indented.DiffKind = kind;
+            if (_indented.Side != side) _indented.Side = side;
+        }
+        else if (_plain is not null)
+        {
+            if (_plain.DiffKind != kind) _plain.DiffKind = kind;
+            if (_plain.Side != side) _plain.Side = side;
+        }
     }
 }

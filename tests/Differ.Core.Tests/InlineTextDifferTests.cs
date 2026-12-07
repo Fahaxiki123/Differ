@@ -211,4 +211,23 @@ public sealed class InlineTextDifferTests
         Assert.Equal(new string('甲', 1000), Join(result.OldSegments));
         Assert.Equal(new string('乙', 1000), Join(result.NewSegments));
     }
+
+    [Fact]
+    public void SemanticWhitespaceModeIgnoresCjkSpacingAndSoftBreaksButPreservesWordBoundaries()
+    {
+        const string before = "城内 9 格守军\n与 one  two 规则";
+        const string after = "城内9格守军与 one two 规则";
+
+        var semantic = InlineTextDiffer.Compare(before, after, WhitespaceComparisonMode.Semantic);
+        Assert.Equal(before, Join(semantic.OldSegments));
+        Assert.Equal(after, Join(semantic.NewSegments));
+        Assert.DoesNotContain(semantic.OldSegments, segment => segment.IsChanged);
+        Assert.DoesNotContain(semantic.NewSegments, segment => segment.IsChanged);
+
+        var splitWord = InlineTextDiffer.Compare("one two", "onetwo", WhitespaceComparisonMode.Semantic);
+        Assert.Contains(splitWord.OldSegments, segment => segment.IsChanged);
+
+        var splitNumber = InlineTextDiffer.Compare("10 0", "100", WhitespaceComparisonMode.Semantic);
+        Assert.Contains(splitNumber.OldSegments, segment => segment.IsChanged);
+    }
 }

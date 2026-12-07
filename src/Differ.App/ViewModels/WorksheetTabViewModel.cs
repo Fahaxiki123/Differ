@@ -1,3 +1,4 @@
+using System.Collections;
 using System.Globalization;
 using System.Text;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -22,19 +23,18 @@ public sealed class WorksheetTabViewModel : ObservableObject
     private IReadOnlyList<DiffRowViewModel> _overviewRows;
     private SpreadsheetRowViewModel? _selectedRow;
     private SpreadsheetCellSelectionViewModel? _selectedCell;
-    private readonly Dictionary<(int? Old, int? New), SpreadsheetRowViewModel> _rowLookup;
-    private readonly Dictionary<int, SpreadsheetRowViewModel> _oldRowLookup;
-    private readonly Dictionary<int, SpreadsheetRowViewModel> _newRowLookup;
+    private Dictionary<(int? Old, int? New), SpreadsheetRowViewModel>? _rowLookup;
+    private Dictionary<int, SpreadsheetRowViewModel>? _oldRowLookup;
+    private Dictionary<int, SpreadsheetRowViewModel>? _newRowLookup;
     private readonly Dictionary<string, int> _columnLookup;
     private readonly Dictionary<string, int> _differenceIndexes;
-    private readonly Dictionary<string, SpreadsheetRowViewModel> _rowStableLookup;
+    private Dictionary<string, SpreadsheetRowViewModel>? _rowStableLookup;
     private readonly Dictionary<(int? Old, int? New, string Column), string> _cellDifferenceLookup;
     private string? _selectedDifferenceId;
     private readonly ContextFoldProjection<SpreadsheetRowViewModel> _foldProjection;
-    private readonly Dictionary<string, int> _rowPositions;
-    private readonly Dictionary<string, DiffRowViewModel> _overviewLookup;
+    private Dictionary<string, int>? _rowPositions;
     private readonly Dictionary<string, int> _firstChangedColumns;
-    private Dictionary<string, SpreadsheetRowViewModel> _visibleRowLookup = new(StringComparer.Ordinal);
+    private Dictionary<string, SpreadsheetRowViewModel>? _visibleRowLookup;
     private DiffDisplayMode _displayMode;
     private readonly HashSet<string> _frozenHeaderIds;
     private IReadOnlyList<SpreadsheetRowViewModel> _scrollableRows;
@@ -49,58 +49,81 @@ public sealed class WorksheetTabViewModel : ObservableObject
         DifferenceCount = differenceCount;
         Columns = section.Columns;
         FrozenColumnCount = 1 + Math.Clamp(section.FrozenColumns, 0, Columns.Count);
-        FrozenHeaderRows = section.Rows.Take(section.FrozenHeaderRows).ToArray();
-        _frozenHeaderIds = FrozenHeaderRows.Select(row => row.StableId).ToHashSet(StringComparer.Ordinal);
-        _scrollableRows = section.Rows.Where(row => !_frozenHeaderIds.Contains(row.StableId)).ToArray();
+        FrozenHeaderRows = section.FrozenHeaderRows > 0
+            ? section.Rows.Take(section.FrozenHeaderRows).ToArray()
+            : Array.Empty<SpreadsheetRowViewModel>();
+        _frozenHeaderIds = FrozenHeaderRows.Count > 0
+            ? FrozenHeaderRows.Select(row => row.StableId).ToHashSet(StringComparer.Ordinal)
+            : [];
+        _scrollableRows = _frozenHeaderIds.Count == 0
+            ? section.Rows
+            : section.Rows.Where(row => !_frozenHeaderIds.Contains(row.StableId)).ToArray();
         _allRows = section.Rows;
         _foldProjection = new ContextFoldProjection<SpreadsheetRowViewModel>(section.Rows,
-            row => _frozenHeaderIds.Contains(row.StableId) || row.Kind != DiffKind.Unchanged);
-        _rowPositions = section.Rows.Select((row, index) => (row.StableId, index))
-            .ToDictionary(item => item.StableId, item => item.index, StringComparer.Ordinal);
-        _firstChangedColumns = section.Rows.ToDictionary(row => row.StableId,
-            row => Enumerable.Range(0, Columns.Count).FirstOrDefault(index =>
-                row.BaseCells[index].HasDifference || row.MineCells[index].HasDifference, 0),
-            StringComparer.Ordinal);
+            row => (_frozenHeaderIds.Count > 0 && _frozenHeaderIds.Contains(row.StableId))
+                || row.Kind != DiffKind.Unchanged);
+
+        var changedRowsList = new List<SpreadsheetRowViewModel>();
+        _firstChangedColumns = new Dictionary<string, int>(StringComparer.Ordinal);
+        var changedRowStableIds = new HashSet<string>(StringComparer.Ordinal);
+        for (var index = 0; index < section.Rows.Count; index++)
+        {
+            var row = section.Rows[index];
+            if (row.Kind != DiffKind.Unchanged)
+            {
+                changedRowsList.Add(row);
+                changedRowStableIds.Add(row.StableId);
+                var firstChangedColumn = row.FindFirstChangedColumn();
+                if (firstChangedColumn != 0)
+                {
+                    _firstChangedColumns[row.StableId] = firstChangedColumn;
+                }
+            }
+        }
+
+        ChangedRows = changedRowsList.ToArray();
+        var changedRowIndexes = new Dictionary<string, int>(ChangedRows.Length, StringComparer.Ordinal);
+        for (var index = 0; index < ChangedRows.Length; index++)
+        {
+            changedRowIndexes[ChangedRows[index].StableId] = index;
+        }
+        ChangedRowIndexes = changedRowIndexes;
+
         _changedOverviewRows = overviewRows
             .Where(row => row.Kind != DiffKind.Unchanged)
             .ToArray();
-        _rowLookup = section.Rows.ToDictionary(row => (row.BaseRowNumber, row.MineRowNumber));
-        _oldRowLookup = section.Rows.Where(row => row.BaseRowNumber.HasValue)
-            .ToDictionary(row => row.BaseRowNumber!.Value);
-        _newRowLookup = section.Rows.Where(row => row.MineRowNumber.HasValue)
-            .ToDictionary(row => row.MineRowNumber!.Value);
-        _columnLookup = section.Columns.Select((column, index) => (column.Key, index))
-            .ToDictionary(item => item.Key, item => item.index, StringComparer.Ordinal);
-        _differenceIndexes = _changedOverviewRows.Select((row, index) => (row.StableId, index))
-            .ToDictionary(item => item.StableId, item => item.index, StringComparer.Ordinal);
-        _rowStableLookup = section.Rows.ToDictionary(row => row.StableId, StringComparer.Ordinal);
-        _structureOverviewRows = _changedOverviewRows
-            .Where(node => !node.Metadata.ContainsKey("column") && !_rowStableLookup.ContainsKey(node.StableId))
-            .Select(node =>
+        _columnLookup = new Dictionary<string, int>(section.Columns.Count, StringComparer.Ordinal);
+        for (var index = 0; index < section.Columns.Count; index++)
+        {
+            _columnLookup[section.Columns[index].Key] = index;
+        }
+
+        _differenceIndexes = new Dictionary<string, int>(_changedOverviewRows.Length, StringComparer.Ordinal);
+        var structureList = new List<DiffRowViewModel>();
+        _cellDifferenceLookup = new Dictionary<(int? Old, int? New, string Column), string>();
+        for (var index = 0; index < _changedOverviewRows.Length; index++)
+        {
+            var node = _changedOverviewRows[index];
+            _differenceIndexes[node.StableId] = index;
+            if (node.Metadata.TryGetValue("column", out var column))
+            {
+                _cellDifferenceLookup[(node.OldIndex, node.NewIndex, column)] = node.StableId;
+            }
+            else if (!changedRowStableIds.Contains(node.StableId))
             {
                 var metadata = new Dictionary<string, string>(node.Metadata, StringComparer.Ordinal)
                 {
                     ["overview.structure"] = "true"
                 };
-                return node with { Metadata = metadata };
-            }).ToArray();
-        _allOverviewRows = section.Rows.Select(CreateOverviewRow).Concat(_structureOverviewRows).ToArray();
-        _overviewLookup = _allOverviewRows.ToDictionary(row => row.StableId, StringComparer.Ordinal);
-        _cellDifferenceLookup = _changedOverviewRows.Where(node => node.Metadata.ContainsKey("column"))
-            .ToDictionary(node => (node.OldIndex, node.NewIndex, node.Metadata["column"]), node => node.StableId);
-        ChangedRows = section.Rows
-            .Where(row => row.Kind != DiffKind.Unchanged)
-            .ToArray();
-        ChangedRowIndexes = ChangedRows
-            .Select((row, index) => (row.StableId, index))
-            .ToDictionary(
-                item => item.StableId,
-                item => item.index,
-                StringComparer.Ordinal);
+                structureList.Add(node with { Metadata = metadata });
+            }
+        }
+
+        _structureOverviewRows = structureList.ToArray();
+        _allOverviewRows = new DeferredOverviewRowList(section.Rows, _structureOverviewRows);
         _rows = _allRows;
-        _visibleRowLookup = _rowStableLookup;
         _overviewRows = _allOverviewRows;
-        _selectedRow = ChangedRows.FirstOrDefault();
+        _selectedRow = ChangedRows.Length > 0 ? ChangedRows[0] : null;
         SelectFirstChangedCell(_selectedRow);
         if (_changedOverviewRows.Length > 0)
         {
@@ -133,7 +156,7 @@ public sealed class WorksheetTabViewModel : ObservableObject
     public int FrozenColumnCount { get; }
     public IReadOnlyList<SpreadsheetRowViewModel> FrozenHeaderRows { get; }
     public IReadOnlyList<SpreadsheetRowViewModel> ScrollableRows => _scrollableRows;
-    public bool IsFrozenHeader(SpreadsheetRowViewModel row) => _frozenHeaderIds.Contains(row.StableId);
+    public bool IsFrozenHeader(SpreadsheetRowViewModel row) => _frozenHeaderIds.Count > 0 && _frozenHeaderIds.Contains(row.StableId);
 
     public IReadOnlyList<SpreadsheetRowViewModel> AllRows => _allRows;
 
@@ -146,7 +169,9 @@ public sealed class WorksheetTabViewModel : ObservableObject
         {
             if (SetProperty(ref _rows, value))
             {
-                _scrollableRows = value.Where(row => !_frozenHeaderIds.Contains(row.StableId)).ToArray();
+                _scrollableRows = _frozenHeaderIds.Count == 0
+                    ? value
+                    : value.Where(row => !_frozenHeaderIds.Contains(row.StableId)).ToArray();
                 OnPropertyChanged(nameof(ScrollableRows));
             }
         }
@@ -202,13 +227,13 @@ public sealed class WorksheetTabViewModel : ObservableObject
         var selectedDifference = _selectedDifferenceId;
         var selectedStableId = SelectedRow?.StableId;
         Rows = _foldProjection.Build(_displayMode, CreateCollapsedRow);
-        _visibleRowLookup = Rows.ToDictionary(row => row.StableId, StringComparer.Ordinal);
-        OverviewRows = _displayMode == DiffDisplayMode.All ? _allOverviewRows
-            : Rows.Select(row => _overviewLookup.GetValueOrDefault(row.StableId) ?? CreateOverviewRow(row))
-                .Concat(_structureOverviewRows).ToArray();
+        _visibleRowLookup = null;
+        OverviewRows = _displayMode == DiffDisplayMode.All
+            ? _allOverviewRows
+            : new DeferredOverviewRowList(Rows, _structureOverviewRows);
         SelectedRow = selectedStableId is null
             ? ChangedRows.FirstOrDefault()
-            : _visibleRowLookup.GetValueOrDefault(selectedStableId)
+            : GetVisibleRowLookup().GetValueOrDefault(selectedStableId)
                 ?? ChangedRows.FirstOrDefault();
         if (selectedDifference is not null
             && _differenceIndexes.TryGetValue(selectedDifference, out var selectedIndex))
@@ -290,7 +315,7 @@ public sealed class WorksheetTabViewModel : ObservableObject
         {
             SelectCell(row, columnIndex);
         }
-        else if (_rowStableLookup.TryGetValue(node.StableId, out var matchingRow))
+        else if (TryGetRowByStableId(node.StableId, out var matchingRow) && matchingRow is not null)
         {
             EnsureVisible(matchingRow);
             SelectedRow = matchingRow;
@@ -311,8 +336,22 @@ public sealed class WorksheetTabViewModel : ObservableObject
         SetSelectedDifference(node.Kind == DiffKind.Unchanged ? null : node.StableId);
     }
 
-    public bool TryGetRowAt(int rowNumber, out SpreadsheetRowViewModel? row) =>
-        _newRowLookup.TryGetValue(rowNumber, out row) || _oldRowLookup.TryGetValue(rowNumber, out row);
+    public bool TryGetRowAt(int rowNumber, out SpreadsheetRowViewModel? row)
+    {
+        var guessIndex = rowNumber - 1;
+        if ((uint)guessIndex < (uint)_allRows.Count)
+        {
+            var candidate = _allRows[guessIndex];
+            if (candidate.MineRowNumber == rowNumber || candidate.BaseRowNumber == rowNumber)
+            {
+                row = candidate;
+                return true;
+            }
+        }
+
+        EnsureRowLookups();
+        return _newRowLookup!.TryGetValue(rowNumber, out row) || _oldRowLookup!.TryGetValue(rowNumber, out row);
+    }
 
     public bool TryGetColumnIndex(string column, out int index)
     {
@@ -336,16 +375,24 @@ public sealed class WorksheetTabViewModel : ObservableObject
         return _columnLookup.TryGetValue(normalized, out index);
     }
 
-    public bool TryGetRowByStableId(string stableId, out SpreadsheetRowViewModel? row) =>
-        _rowStableLookup.TryGetValue(stableId, out row);
+    public bool TryGetRowByStableId(string stableId, out SpreadsheetRowViewModel? row)
+    {
+        if (ChangedRowIndexes.TryGetValue(stableId, out var changedIndex))
+        {
+            row = ChangedRows[changedIndex];
+            return true;
+        }
+
+        return GetRowStableLookup().TryGetValue(stableId, out row);
+    }
 
     public void SelectOverviewRow(DiffRowViewModel node)
     {
-        if (_visibleRowLookup.TryGetValue(node.StableId, out var visible) && visible.IsCollapsed)
+        if (GetVisibleRowLookup().TryGetValue(node.StableId, out var visible) && visible.IsCollapsed)
         {
             visible.ExpandCommand?.Execute(null);
         }
-        else if (_rowStableLookup.TryGetValue(node.StableId, out var row))
+        else if (TryGetRowByStableId(node.StableId, out var row) && row is not null)
         {
             EnsureVisible(row);
             SelectedRow = row;
@@ -359,8 +406,12 @@ public sealed class WorksheetTabViewModel : ObservableObject
 
     public void EnsureVisible(SpreadsheetRowViewModel row)
     {
-        if (IsFrozenHeader(row)) return;
-        if (!_rowPositions.TryGetValue(row.StableId, out var index)
+        if (_displayMode == DiffDisplayMode.All || IsFrozenHeader(row))
+        {
+            return;
+        }
+
+        if (!GetRowPositions().TryGetValue(row.StableId, out var index)
             || _foldProjection.IsVisible(index, _displayMode))
         {
             return;
@@ -396,9 +447,9 @@ public sealed class WorksheetTabViewModel : ObservableObject
 
     private static DiffRowViewModel CreateOverviewRow(SpreadsheetRowViewModel row) =>
         new(row.StableId, string.Empty, row.Kind, row.BaseRowNumber,
-            row.IsCollapsed ? row.CollapsedLabel : string.Join('\t', row.BaseCells.Select(cell => cell.Text)),
+            row.JoinSideText(isBaseSide: true),
             row.MineRowNumber,
-            row.IsCollapsed ? row.CollapsedLabel : string.Join('\t', row.MineCells.Select(cell => cell.Text)),
+            row.JoinSideText(isBaseSide: false),
             null, 0);
 
     private void SetSelectedDifference(string? stableId)
@@ -410,9 +461,107 @@ public sealed class WorksheetTabViewModel : ObservableObject
 
     private bool TryGetRow(DiffRowViewModel node, out SpreadsheetRowViewModel? row)
     {
-        return _rowLookup.TryGetValue((node.OldIndex, node.NewIndex), out row)
-            || (node.NewIndex is { } newIndex && _newRowLookup.TryGetValue(newIndex, out row))
-            || (node.OldIndex is { } oldIndex && _oldRowLookup.TryGetValue(oldIndex, out row));
+        var guessNumber = node.NewIndex ?? node.OldIndex;
+        if (guessNumber is { } number)
+        {
+            var guessIndex = number - 1;
+            if ((uint)guessIndex < (uint)_allRows.Count)
+            {
+                var candidate = _allRows[guessIndex];
+                if (candidate.BaseRowNumber == node.OldIndex && candidate.MineRowNumber == node.NewIndex)
+                {
+                    row = candidate;
+                    return true;
+                }
+            }
+        }
+
+        EnsureRowLookups();
+        return _rowLookup!.TryGetValue((node.OldIndex, node.NewIndex), out row)
+            || (node.NewIndex is { } newIndex && _newRowLookup!.TryGetValue(newIndex, out row))
+            || (node.OldIndex is { } oldIndex && _oldRowLookup!.TryGetValue(oldIndex, out row));
+    }
+
+    private void EnsureRowLookups()
+    {
+        if (_rowLookup is not null)
+        {
+            return;
+        }
+
+        var rowLookup = new Dictionary<(int? Old, int? New), SpreadsheetRowViewModel>(_allRows.Count);
+        var oldLookup = new Dictionary<int, SpreadsheetRowViewModel>(_allRows.Count);
+        var newLookup = new Dictionary<int, SpreadsheetRowViewModel>(_allRows.Count);
+        for (var index = 0; index < _allRows.Count; index++)
+        {
+            var item = _allRows[index];
+            rowLookup[(item.BaseRowNumber, item.MineRowNumber)] = item;
+            if (item.BaseRowNumber is { } oldNum) oldLookup[oldNum] = item;
+            if (item.MineRowNumber is { } newNum) newLookup[newNum] = item;
+        }
+
+        _rowLookup = rowLookup;
+        _oldRowLookup = oldLookup;
+        _newRowLookup = newLookup;
+    }
+
+    private Dictionary<string, SpreadsheetRowViewModel> GetRowStableLookup()
+    {
+        if (_rowStableLookup is not null)
+        {
+            return _rowStableLookup;
+        }
+
+        var lookup = new Dictionary<string, SpreadsheetRowViewModel>(_allRows.Count, StringComparer.Ordinal);
+        for (var index = 0; index < _allRows.Count; index++)
+        {
+            var row = _allRows[index];
+            lookup[row.StableId] = row;
+        }
+
+        _rowStableLookup = lookup;
+        return lookup;
+    }
+
+    private Dictionary<string, int> GetRowPositions()
+    {
+        if (_rowPositions is not null)
+        {
+            return _rowPositions;
+        }
+
+        var positions = new Dictionary<string, int>(_allRows.Count, StringComparer.Ordinal);
+        for (var index = 0; index < _allRows.Count; index++)
+        {
+            positions[_allRows[index].StableId] = index;
+        }
+
+        _rowPositions = positions;
+        return positions;
+    }
+
+    private Dictionary<string, SpreadsheetRowViewModel> GetVisibleRowLookup()
+    {
+        if (_visibleRowLookup is not null)
+        {
+            return _visibleRowLookup;
+        }
+
+        if (ReferenceEquals(_rows, _allRows))
+        {
+            _visibleRowLookup = GetRowStableLookup();
+            return _visibleRowLookup;
+        }
+
+        var lookup = new Dictionary<string, SpreadsheetRowViewModel>(_rows.Count, StringComparer.Ordinal);
+        for (var index = 0; index < _rows.Count; index++)
+        {
+            var row = _rows[index];
+            lookup[row.StableId] = row;
+        }
+
+        _visibleRowLookup = lookup;
+        return lookup;
     }
 
     private void SelectFirstChangedCell(SpreadsheetRowViewModel? row)
@@ -424,5 +573,50 @@ public sealed class WorksheetTabViewModel : ObservableObject
         }
 
         SelectCell(row, _firstChangedColumns.GetValueOrDefault(row.StableId));
+    }
+
+    private sealed class DeferredOverviewRowList(
+        IReadOnlyList<SpreadsheetRowViewModel> rows,
+        DiffRowViewModel[] structureRows) : IReadOnlyList<DiffRowViewModel>
+    {
+        private Dictionary<int, DiffRowViewModel>? _cache;
+
+        public int Count => rows.Count + structureRows.Length;
+
+        public DiffRowViewModel this[int index]
+        {
+            get
+            {
+                if ((uint)index < (uint)rows.Count)
+                {
+                    _cache ??= new Dictionary<int, DiffRowViewModel>();
+                    if (!_cache.TryGetValue(index, out var cached))
+                    {
+                        cached = CreateOverviewRow(rows[index]);
+                        _cache[index] = cached;
+                    }
+
+                    return cached;
+                }
+
+                var structureIndex = index - rows.Count;
+                if ((uint)structureIndex >= (uint)structureRows.Length)
+                {
+                    throw new ArgumentOutOfRangeException(nameof(index));
+                }
+
+                return structureRows[structureIndex];
+            }
+        }
+
+        public IEnumerator<DiffRowViewModel> GetEnumerator()
+        {
+            for (var index = 0; index < Count; index++)
+            {
+                yield return this[index];
+            }
+        }
+
+        IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
     }
 }

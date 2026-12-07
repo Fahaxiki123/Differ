@@ -118,6 +118,11 @@ public sealed record DiffSummary(
     {
         ArgumentNullException.ThrowIfNull(nodes);
 
+        if (nodes is DeferredSpreadsheetNodeList deferred)
+        {
+            return deferred.BuildSummary();
+        }
+
         var counts = new int[Enum.GetValues<DiffKind>().Length];
         foreach (var node in Flatten(nodes))
         {
@@ -177,6 +182,8 @@ public sealed record DiffOptions
     public bool IgnoreCase { get; init; }
 
     public bool CompareFormatting { get; init; }
+
+    public bool StrictWordWhitespace { get; init; }
 
     public IReadOnlyList<string> KeyColumns { get; init; } = [];
 

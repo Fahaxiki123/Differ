@@ -36,8 +36,8 @@ internal static class LogicalColumnMapper
         if (rule.HeaderRow > 0 && rule.DataStartRow > 9)
             warnings.Add(string.Format(CultureInfo.CurrentCulture, ExcelStrings.MappingHeaderLimitFormat, name));
 
-        var oldColumns = GetColumns(pair.OldSheet);
-        var newColumns = GetColumns(pair.NewSheet);
+        var oldColumns = GetColumns(pair.OldSheet, options.CompareFormatting);
+        var newColumns = GetColumns(pair.NewSheet, options.CompareFormatting);
         var oldAvailable = new HashSet<string>(oldColumns, StringComparer.Ordinal);
         var newAvailable = new HashSet<string>(newColumns, StringComparer.Ordinal);
         var result = new List<SpreadsheetColumnMatch>();
@@ -94,8 +94,10 @@ internal static class LogicalColumnMapper
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 var oldProfile = oldProfiles[oldColumn];
+                if (!oldProfile.HasAnyContent) continue;
                 var sameFields = newColumns.Where(newAvailable.Contains)
-                    .Where(column => header == 0 || oldProfile.Name == newProfiles[column].Name).ToArray();
+                    .Where(column => newProfiles[column].HasAnyContent
+                        && (header == 0 || oldProfile.Name == newProfiles[column].Name)).ToArray();
                 if (header > 0 && !string.IsNullOrEmpty(oldProfile.Name)
                     && oldColumns.Count(column => oldProfiles[column].Name == oldProfile.Name) == 1
                     && sameFields.Length == 1)
@@ -127,13 +129,69 @@ internal static class LogicalColumnMapper
                     Add(candidate.Old, candidate.New, ExcelStrings.MappingSample, MappingConfidence.Inferred);
             }
 
+            // Completely blank columns (no header and no cell values, formulas, or
+            // comments anywhere in the sheet) are structural spacers or format-only
+            // residual columns; never treat them as ambiguous duplicate fields.
             foreach (var oldColumn in oldColumns.Where(oldAvailable.Contains).ToArray())
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                var field = oldProfiles[oldColumn].Name;
+                if (oldProfiles[oldColumn].HasAnyContent) continue;
+                if (newAvailable.Contains(oldColumn) && !newProfiles[oldColumn].HasAnyContent)
+                {
+                    Add(oldColumn, oldColumn, ExcelStrings.MappingPhysical, MappingConfidence.Inferred);
+                }
+            }
+
+            foreach (var oldColumn in oldColumns.Where(oldAvailable.Contains).ToArray())
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (oldProfiles[oldColumn].HasAnyContent) continue;
+                var emptyNew = newColumns.FirstOrDefault(column =>
+                    newAvailable.Contains(column) && !newProfiles[column].HasAnyContent);
+                if (emptyNew is not null)
+                {
+                    Add(oldColumn, emptyNew, ExcelStrings.MappingPhysical, MappingConfidence.Inferred);
+                }
+            }
+
+            var remainingUnnamedOldCount = oldColumns.Count(column => oldAvailable.Contains(column)
+                && oldProfiles[column].HasAnyContent
+                && string.IsNullOrEmpty(oldProfiles[column].Name));
+
+            foreach (var oldColumn in oldColumns.Where(oldAvailable.Contains).ToArray())
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var oldProfile = oldProfiles[oldColumn];
+                var field = oldProfile.Name;
+                if (!oldProfile.HasAnyContent)
+                {
+                    if (newAvailable.Contains(oldColumn) && string.IsNullOrEmpty(newProfiles[oldColumn].Name))
+                    {
+                        Add(oldColumn, oldColumn, ExcelStrings.MappingPhysical, MappingConfidence.Inferred);
+                    }
+                    continue;
+                }
                 var remaining = newColumns.Where(newAvailable.Contains)
-                    .Where(column => header > 0 && field == newProfiles[column].Name).ToArray();
-                if (remaining.Length == 0) continue;
+                    .Where(column => header > 0 && newProfiles[column].HasAnyContent && field == newProfiles[column].Name)
+                    .ToArray();
+                if (remaining.Length == 0)
+                {
+                    if (string.IsNullOrEmpty(field)
+                        && newAvailable.Contains(oldColumn)
+                        && !newProfiles[oldColumn].HasAnyContent)
+                    {
+                        Add(oldColumn, oldColumn, ExcelStrings.MappingPhysical, MappingConfidence.Inferred);
+                    }
+                    continue;
+                }
+                if (string.IsNullOrEmpty(field)
+                    && remaining.Length == 1
+                    && remaining[0] == oldColumn
+                    && remainingUnnamedOldCount == 1)
+                {
+                    Add(oldColumn, remaining[0], ExcelStrings.MappingPhysical, MappingConfidence.Inferred);
+                    continue;
+                }
                 var newColumn = remaining.FirstOrDefault(column => column == oldColumn) ?? remaining[0];
                 Add(oldColumn, newColumn, ExcelStrings.MappingAmbiguousBasis, MappingConfidence.Ambiguous);
                 warnings.Add(string.Format(CultureInfo.CurrentCulture, ExcelStrings.MappingAmbiguousFormat, name, oldColumn));
@@ -168,23 +226,19 @@ internal static class LogicalColumnMapper
         return new ColumnMapping(ordered.ToArray(), rule, description);
     }
 
-    private static string[] GetColumns(ExcelSheet? sheet)
+    private static string[] GetColumns(ExcelSheet? sheet, bool compareFormatting)
     {
         if (sheet is null) return [];
         var first = int.MaxValue;
         var last = 0;
-        foreach (var row in sheet.Rows)
-        {
-            foreach (var column in row.Cells.Keys)
-            {
-                var number = SpreadsheetGridBudget.ColumnNumber(column);
-                first = Math.Min(first, number);
-                last = Math.Max(last, number);
-            }
-        }
+        SpreadsheetDiffEngine.GetColumnBounds(sheet, compareFormatting, ref first, ref last);
         if (last == 0) return sheet.Rows.Count > 0 ? ["A"] : [];
-        return Enumerable.Range(first - 1, last - first + 1)
-            .Select(SpreadsheetDiffEngine.GetColumnLetter).ToArray();
+        var result = new string[last - first + 1];
+        for (var index = 0; index < result.Length; index++)
+        {
+            result[index] = SpreadsheetDiffEngine.GetColumnLetter(first - 1 + index);
+        }
+        return result;
     }
 
     private static int FindHeader(SheetPair pair)
@@ -210,18 +264,29 @@ internal static class LogicalColumnMapper
 
     private static string? GetValue(ExcelSheet? sheet, int row, string? column) =>
         column is not null && row > 0
-        && sheet?.Rows.FirstOrDefault(item => item.RowIndex == row)?.Cells.TryGetValue(column, out var cell) == true
+        && sheet?.Rows.FirstOrDefault(item => item.RowIndex == row)?.Cells.TryGetCell(column, out var cell) == true
+        && !string.IsNullOrEmpty(cell.DisplayValue)
             ? cell.DisplayValue : null;
 
     private static ColumnProfile Profile(ExcelSheet? sheet, string column, SpreadsheetRule rule)
     {
+        var columnNumber = SpreadsheetGridBudget.ColumnNumber(column);
         var values = new Dictionary<string, int>(StringComparer.Ordinal);
-        foreach (var row in (sheet?.Rows ?? []).Where(row => row.RowIndex >= rule.DataStartRow).Take(SampleLimit))
+        var hasAnyContent = false;
+        if (sheet is not null)
         {
-            if (row.Cells.TryGetValue(column, out var cell))
+            var sampled = 0;
+            foreach (var row in sheet.Rows)
             {
-                var value = cell.DataType + ":" + cell.DisplayValue;
-                values[value] = values.GetValueOrDefault(value) + 1;
+                if (!row.Cells.TryGetCell(columnNumber, out var cell)) continue;
+                if (SpreadsheetDiffEngine.IsEmptyCell(cell, compareFormatting: false)) continue;
+                hasAnyContent = true;
+                if (row.RowIndex >= rule.DataStartRow && sampled < SampleLimit)
+                {
+                    var value = cell.DataType + ":" + cell.DisplayValue;
+                    values[value] = values.GetValueOrDefault(value) + 1;
+                    sampled++;
+                }
             }
         }
         var auxiliary = new StringBuilder();
@@ -230,7 +295,11 @@ internal static class LogicalColumnMapper
             var value = GetValue(sheet, row, column);
             if (!string.IsNullOrEmpty(value)) auxiliary.Append(value.Length).Append(':').Append(value);
         }
-        return new ColumnProfile(GetValue(sheet, rule.HeaderRow, column) ?? string.Empty, auxiliary.ToString(), values);
+        return new ColumnProfile(
+            GetValue(sheet, rule.HeaderRow, column) ?? string.Empty,
+            auxiliary.ToString(),
+            values,
+            hasAnyContent);
     }
 
     private static double Similarity(Dictionary<string, int> left, Dictionary<string, int> right)
@@ -241,5 +310,5 @@ internal static class LogicalColumnMapper
         return 2.0 * common / total;
     }
 
-    private sealed record ColumnProfile(string Name, string Auxiliary, Dictionary<string, int> Values);
+    private sealed record ColumnProfile(string Name, string Auxiliary, Dictionary<string, int> Values, bool HasAnyContent);
 }

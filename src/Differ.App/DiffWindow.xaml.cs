@@ -11,6 +11,7 @@ using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
+using System.Windows.Shell;
 using System.Windows.Threading;
 using Differ.App.Resources;
 using Differ.App.Services;
@@ -19,9 +20,11 @@ using Microsoft.Win32;
 
 namespace Differ.App;
 
+[System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1001", Justification = "WPF owns the window lifetime; OnClosed deterministically cancels and disposes the background update CancellationTokenSource.")]
 public partial class DiffWindow : Window
 {
     private const int DwmUseImmersiveDarkMode = 20;
+    private const int WmWindowPosChanged = 0x0047;
     private const int WmNcHitTest = 0x0084;
     private const int WmNcMouseMove = 0x00A0;
     private const int WmNcLButtonDown = 0x00A1;
@@ -33,6 +36,11 @@ public partial class DiffWindow : Window
     private const int WmMouseMove = 0x0200;
     private const int WmLButtonUp = 0x0202;
     private const int WmNcMouseLeave = 0x02A2;
+    private const int SmCxSizeFrame = 32;
+    private const int SmCySizeFrame = 33;
+    private const int SmCxPaddedBorder = 92;
+    private const uint MonitorDefaultToNearest = 2;
+    private const double NormalCaptionHeight = 32;
     internal const int HtMinButton = 8;
     internal const int HtMaxButton = 9;
     internal const int HtClose = 20;
@@ -52,9 +60,14 @@ public partial class DiffWindow : Window
         "IsCaptionPressed", typeof(bool), typeof(DiffWindow), new PropertyMetadata(false));
     private static readonly CompositeFormat ExportFailedMessageFormat = CompositeFormat.Parse(Strings.ExportFailedFormat);
     private static readonly CompositeFormat FileOverflowFormat = CompositeFormat.Parse(ChromeStrings.FileOverflowFormat);
+    private static readonly CompositeFormat BannerUpdateAvailableFormat = CompositeFormat.Parse(UpdateStrings.BannerUpdateAvailableFormat);
     private readonly ComparisonWorkspaceViewModel _workspace;
     private readonly IThemeService _themeService;
+    private readonly IAppUpdateService? _updateService;
     private readonly bool _persistWindowLayout;
+    private readonly CancellationTokenSource _updateCheckCts = new();
+    private AppReleaseInfo? _availableUpdate;
+    private bool _confirmedForUpdate;
     private bool _closeAfterSave;
     private bool _savingWindowLayout;
     private bool _nativeCaptionThemeQueued;
@@ -80,10 +93,12 @@ public partial class DiffWindow : Window
     public DiffWindow(
         ComparisonWorkspaceViewModel workspace,
         IThemeService themeService,
-        bool persistWindowLayout = false)
+        bool persistWindowLayout = false,
+        IAppUpdateService? updateService = null)
     {
         _workspace = workspace;
         _themeService = themeService;
+        _updateService = updateService;
         _persistWindowLayout = persistWindowLayout;
         InitializeComponent();
         _themePreparationTimeout = new DispatcherTimer(DispatcherPriority.Background)
@@ -106,6 +121,7 @@ public partial class DiffWindow : Window
         {
             StopThemeMist();
             CancelCaptionGesture();
+            UpdateMaximizedFrameInset();
         };
         SystemParameters.StaticPropertyChanged += OnSystemParametersChanged;
         PreviewKeyDown += OnPreviewKeyDown;
@@ -115,6 +131,11 @@ public partial class DiffWindow : Window
         if (_persistWindowLayout)
         {
             RestoreWindowLayout();
+        }
+
+        if (_updateService is not null)
+        {
+            Loaded += OnLoadedScheduleUpdateCheck;
         }
     }
 
@@ -157,6 +178,7 @@ public partial class DiffWindow : Window
         base.OnStateChanged(e);
         StopThemeMist();
         CancelCaptionGesture();
+        UpdateMaximizedFrameInset();
     }
 
     protected override void OnSourceInitialized(EventArgs e)
@@ -170,6 +192,108 @@ public partial class DiffWindow : Window
         }
 
         ApplyNativeCaptionTheme();
+        UpdateMaximizedFrameInset();
+    }
+
+    private void UpdateMaximizedFrameInset()
+    {
+        var dpi = VisualTreeHelper.GetDpi(this);
+        var windowRect = default(NativeRect);
+        var workArea = default(NativeRect);
+        var handle = new WindowInteropHelper(this).Handle;
+        if (handle != 0 && WindowState == WindowState.Maximized && GetWindowRect(handle, out var rect))
+        {
+            windowRect = rect;
+            var monitor = MonitorFromWindow(handle, MonitorDefaultToNearest);
+            if (monitor != 0)
+            {
+                var info = new NativeMonitorInfo { CbSize = (uint)Marshal.SizeOf<NativeMonitorInfo>() };
+                if (GetMonitorInfoW(monitor, ref info))
+                {
+                    workArea = info.RcWork;
+                }
+            }
+        }
+
+        var (fallbackX, fallbackY) = GetResizeFrameMetrics(dpi);
+        var inset = ComputeMaximizedFrameInset(
+            WindowState,
+            WindowStyle,
+            windowRect,
+            workArea,
+            dpi,
+            fallbackX,
+            fallbackY);
+        if (ComparisonRoot.Margin != inset)
+        {
+            ComparisonRoot.Margin = inset;
+        }
+
+        if (WindowChrome.GetWindowChrome(this) is { } chrome)
+        {
+            var captionHeight = NormalCaptionHeight + inset.Top;
+            if (Math.Abs(chrome.CaptionHeight - captionHeight) > 0.01)
+            {
+                chrome.CaptionHeight = captionHeight;
+            }
+        }
+    }
+
+    internal static Thickness ComputeMaximizedFrameInset(
+        WindowState state,
+        WindowStyle windowStyle,
+        NativeRect windowRect,
+        NativeRect workArea,
+        DpiScale dpi,
+        int fallbackFrameX,
+        int fallbackFrameY)
+    {
+        if (state != WindowState.Maximized || windowStyle == WindowStyle.None)
+        {
+            return default;
+        }
+
+        var scaleX = dpi.DpiScaleX > 0 ? dpi.DpiScaleX : 1;
+        var scaleY = dpi.DpiScaleY > 0 ? dpi.DpiScaleY : 1;
+
+        var hasValidRects = windowRect.Right > windowRect.Left
+            && windowRect.Bottom > windowRect.Top
+            && workArea.Right > workArea.Left
+            && workArea.Bottom > workArea.Top;
+        if (hasValidRects)
+        {
+            var leftPx = Math.Max(0, workArea.Left - windowRect.Left);
+            var topPx = Math.Max(0, workArea.Top - windowRect.Top);
+            var rightPx = Math.Max(0, windowRect.Right - workArea.Right);
+            var bottomPx = Math.Max(0, windowRect.Bottom - workArea.Bottom);
+            var maxReasonable = Math.Max(32, Math.Max(fallbackFrameX, fallbackFrameY) * 2);
+            if ((leftPx > 0 || topPx > 0 || rightPx > 0 || bottomPx > 0)
+                && leftPx <= maxReasonable && topPx <= maxReasonable
+                && rightPx <= maxReasonable && bottomPx <= maxReasonable)
+            {
+                return new Thickness(leftPx / scaleX, topPx / scaleY, rightPx / scaleX, bottomPx / scaleY);
+            }
+        }
+
+        var frameX = Math.Max(0, fallbackFrameX) / scaleX;
+        var frameY = Math.Max(0, fallbackFrameY) / scaleY;
+        return new Thickness(frameX, frameY, frameX, frameY);
+    }
+
+    private static (int FrameX, int FrameY) GetResizeFrameMetrics(DpiScale dpi)
+    {
+        if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 14393))
+        {
+            var dpiX = (uint)Math.Max(96, Math.Round(dpi.PixelsPerInchX));
+            var dpiY = (uint)Math.Max(96, Math.Round(dpi.PixelsPerInchY));
+            var padX = GetSystemMetricsForDpi(SmCxPaddedBorder, dpiX);
+            var padY = GetSystemMetricsForDpi(SmCxPaddedBorder, dpiY);
+            return (GetSystemMetricsForDpi(SmCxSizeFrame, dpiX) + padX,
+                GetSystemMetricsForDpi(SmCySizeFrame, dpiY) + padY);
+        }
+
+        var padded = GetSystemMetrics(SmCxPaddedBorder);
+        return (GetSystemMetrics(SmCxSizeFrame) + padded, GetSystemMetrics(SmCySizeFrame) + padded);
     }
 
     private void QueueNativeCaptionTheme()
@@ -221,6 +345,10 @@ public partial class DiffWindow : Window
     {
         switch (msg)
         {
+            case WmWindowPosChanged:
+                UpdateMaximizedFrameInset();
+                break;
+
             case WmNcHitTest:
                 var hit = HitTestCaptionButtons(lParam);
                 if (hit != 0)
@@ -496,6 +624,24 @@ public partial class DiffWindow : Window
 
 
     [StructLayout(LayoutKind.Sequential)]
+    internal struct NativeRect
+    {
+        public int Left;
+        public int Top;
+        public int Right;
+        public int Bottom;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct NativeMonitorInfo
+    {
+        public uint CbSize;
+        public NativeRect RcMonitor;
+        public NativeRect RcWork;
+        public uint DwFlags;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
     private struct NativePoint
     {
         public int X;
@@ -528,6 +674,21 @@ public partial class DiffWindow : Window
 
     [DllImport("user32.dll", ExactSpelling = true)]
     private static extern bool ClientToScreen(nint window, ref NativePoint point);
+
+    [DllImport("user32.dll", ExactSpelling = true)]
+    private static extern bool GetWindowRect(nint window, out NativeRect rect);
+
+    [DllImport("user32.dll", ExactSpelling = true)]
+    private static extern nint MonitorFromWindow(nint window, uint flags);
+
+    [DllImport("user32.dll", ExactSpelling = true)]
+    private static extern bool GetMonitorInfoW(nint monitor, ref NativeMonitorInfo info);
+
+    [DllImport("user32.dll", ExactSpelling = true)]
+    private static extern int GetSystemMetrics(int index);
+
+    [DllImport("user32.dll", ExactSpelling = true)]
+    private static extern int GetSystemMetricsForDpi(int index, uint dpi);
 
     private void ComparisonCanvas_SizeChanged(object sender, SizeChangedEventArgs e)
     {
@@ -1206,7 +1367,7 @@ public partial class DiffWindow : Window
         }
 
         _savingWindowLayout = true;
-        if (!await _workspace.ConfirmCloseAllAsync())
+        if (!_confirmedForUpdate && !await _workspace.ConfirmCloseAllAsync())
         {
             _savingWindowLayout = false;
             return;
@@ -1299,6 +1460,9 @@ public partial class DiffWindow : Window
 
     private void OnClosed(object? sender, EventArgs e)
     {
+        try { _updateCheckCts.Cancel(); }
+        catch (ObjectDisposedException) { }
+        _updateCheckCts.Dispose();
         CancelCaptionGesture();
         StopThemeMist();
         CancelNativeCaptionTheme();
@@ -1312,5 +1476,101 @@ public partial class DiffWindow : Window
         _workspace.PropertyChanged -= OnWorkspacePropertyChanged;
         _workspace.AllTabsClosed -= OnAllTabsClosed;
         _workspace.Dispose();
+    }
+
+    private void OnLoadedScheduleUpdateCheck(object sender, RoutedEventArgs e)
+    {
+        Loaded -= OnLoadedScheduleUpdateCheck;
+        _ = RunBackgroundUpdateCheckAsync(_updateCheckCts.Token);
+    }
+
+    private async Task RunBackgroundUpdateCheckAsync(CancellationToken cancellationToken)
+    {
+        if (_updateService is null || !_updateService.ShouldCheckAutomatically(DateTimeOffset.UtcNow))
+        {
+            return;
+        }
+
+        try
+        {
+            await Task.Delay(TimeSpan.FromSeconds(2.5), cancellationToken);
+            var result = await _updateService.CheckForUpdatesAsync(isAutomatic: true, cancellationToken);
+            if (cancellationToken.IsCancellationRequested
+                || result.Status != UpdateCheckStatus.UpdateAvailable
+                || result.Release is not { } release
+                || _updateService.IsVersionSkipped(release.Version))
+            {
+                return;
+            }
+
+            _availableUpdate = release;
+            UpdateNotificationText.Text = string.Format(
+                CultureInfo.CurrentCulture,
+                BannerUpdateAvailableFormat,
+                release.Version);
+            UpdateNotificationBar.Visibility = Visibility.Visible;
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            Trace.TraceWarning("Background update check skipped: " + exception.Message);
+        }
+    }
+
+    private void CheckForUpdates_Click(object sender, RoutedEventArgs e) =>
+        OpenUpdateDialog(initialRelease: null);
+
+    private void UpdateNowFromBanner_Click(object sender, RoutedEventArgs e) =>
+        OpenUpdateDialog(initialRelease: _availableUpdate);
+
+    private async void SkipUpdateFromBanner_Click(object sender, RoutedEventArgs e)
+    {
+        UpdateNotificationBar.Visibility = Visibility.Collapsed;
+        if (_updateService is not null && _availableUpdate is { } release)
+        {
+            try
+            {
+                await _updateService.SetSkippedVersionAsync(release.Version);
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                Trace.TraceWarning("Could not save skipped version: " + exception.Message);
+            }
+        }
+    }
+
+    private void DismissUpdateBanner_Click(object sender, RoutedEventArgs e) =>
+        UpdateNotificationBar.Visibility = Visibility.Collapsed;
+
+    private void OpenUpdateDialog(AppReleaseInfo? initialRelease)
+    {
+        var service = _updateService;
+        if (service is null) return;
+
+        UpdateDialog? dialog = null;
+        var viewModel = new UpdateDialogViewModel(
+            service,
+            initialRelease: initialRelease,
+            confirmBeforeInstallAsync: async () =>
+            {
+                if (!await _workspace.ConfirmCloseAllAsync())
+                {
+                    return false;
+                }
+
+                _confirmedForUpdate = true;
+                return true;
+            },
+            requestShutdown: () =>
+            {
+                dialog?.Close();
+                Close();
+            },
+            relaunchAfterInstall: true);
+        viewModel.VersionSkipped += _ => UpdateNotificationBar.Visibility = Visibility.Collapsed;
+        dialog = new UpdateDialog(viewModel) { Owner = this };
+        dialog.ShowDialog();
     }
 }

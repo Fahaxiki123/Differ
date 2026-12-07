@@ -29,7 +29,12 @@ public sealed class WordRepairPresentationTests
             Assert.Same(text, host.Content);
             Assert.Equal("回收后的新段落", text.Text);
             host.FirstLineIndent = -24;
+            var indented = Assert.IsType<WordIndentedTextElement>(host.Content);
+            Assert.Equal(-24, indented.FirstLineIndent);
+            host.EnableCharacterSelection();
             Assert.IsType<WordParagraphPresenter>(host.Content);
+            host.Segments = [new InlineDiffSegment("再次回收", false)];
+            Assert.IsType<WordIndentedTextElement>(host.Content);
             host.FirstLineIndent = 0;
             Assert.IsType<WordInlineDiffTextBlock>(host.Content);
         });
@@ -62,9 +67,14 @@ public sealed class WordRepairPresentationTests
                 if (firstLineIndent == 0)
                 {
                     Assert.IsType<WordInlineDiffTextBlock>(host.Content);
-                    host.EnableCharacterSelection();
-                    Pump();
                 }
+                else
+                {
+                    Assert.IsType<WordIndentedTextElement>(host.Content);
+                }
+
+                host.EnableCharacterSelection();
+                Pump();
 
                 var rich = Assert.IsType<WordParagraphPresenter>(host.Content);
                 var paragraph = Assert.IsType<Paragraph>(rich.Document.Blocks.FirstBlock);
@@ -84,6 +94,39 @@ public sealed class WordRepairPresentationTests
             }
             finally { window.Close(); }
         });
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void LightweightIndentedElementMeasuresRealFirstLineAndHangingIndent(bool hanging)
+    {
+        ThemeTestSupport.RunSta(() =>
+        {
+            var element = new WordIndentedTextElement
+            {
+                FontSize = 13.5,
+                FirstLineIndent = hanging ? -24 : 24,
+                Segments = [new InlineDiffSegment("这是用于检查轻量首行缩进与悬挂缩进排版的中文长段落，正文应该在窄窗口中自然换行并保留准确的起止位置。", false)]
+            };
+            var placements = element.MeasureLinePlacements(220);
+            Assert.True(placements.Count >= 2, $"Expected wrapped lines, got {placements.Count}");
+            Assert.True(placements[0].Left >= 0);
+            Assert.True(hanging
+                ? placements[0].Left < placements[1].Left
+                : placements[0].Left > placements[1].Left,
+                $"First={placements[0]}, second={placements[1]}, hanging={hanging}");
+            Assert.True(placements[0].Top < placements[1].Top);
+        });
+    }
+
+    [Fact]
+    public void WordInlineDiffVisualizesChangedWhitespaceRunsWithoutAlteringPlainText()
+    {
+        Assert.Equal("··", WordInlineDiffTextBlock.FormatVisibleDiffText(new InlineDiffSegment("  ", true)));
+        Assert.Equal("→↵", WordInlineDiffTextBlock.FormatVisibleDiffText(new InlineDiffSegment("\t\n", true)));
+        Assert.Equal("  ", WordInlineDiffTextBlock.FormatVisibleDiffText(new InlineDiffSegment("  ", false)));
+        Assert.Equal("abc ", WordInlineDiffTextBlock.FormatVisibleDiffText(new InlineDiffSegment("abc ", true)));
     }
 
     [Fact]

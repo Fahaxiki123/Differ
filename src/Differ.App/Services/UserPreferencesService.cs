@@ -26,6 +26,9 @@ public sealed class UserPreferencesService : ObservableObject, IDisposable
     private bool _textDetailsExpanded;
     private bool _spreadsheetDetailsExpanded = true;
     private bool _mergeShowBase;
+    private bool _autoCheckForUpdates = true;
+    private DateTimeOffset? _lastUpdateCheckUtc;
+    private string? _skippedUpdateVersion;
 
     public UserPreferencesService(string? path = null)
     {
@@ -46,6 +49,9 @@ public sealed class UserPreferencesService : ObservableObject, IDisposable
     public bool TextDetailsExpanded { get => _textDetailsExpanded; set => SetProperty(ref _textDetailsExpanded, value); }
     public bool SpreadsheetDetailsExpanded { get => _spreadsheetDetailsExpanded; set => SetProperty(ref _spreadsheetDetailsExpanded, value); }
     public bool MergeShowBase { get => _mergeShowBase; private set => SetProperty(ref _mergeShowBase, value); }
+    public bool AutoCheckForUpdates { get => _autoCheckForUpdates; private set => SetProperty(ref _autoCheckForUpdates, value); }
+    public DateTimeOffset? LastUpdateCheckUtc { get => _lastUpdateCheckUtc; private set => SetProperty(ref _lastUpdateCheckUtc, value); }
+    public string? SkippedUpdateVersion { get => _skippedUpdateVersion; private set => SetProperty(ref _skippedUpdateVersion, value); }
 
     public void Dispose() => _gate.Dispose();
 
@@ -71,6 +77,10 @@ public sealed class UserPreferencesService : ObservableObject, IDisposable
             TextDetailsExpanded = data.Layout.TextDetailsExpanded;
             SpreadsheetDetailsExpanded = data.Layout.SpreadsheetDetailsExpanded;
             MergeShowBase = data.MergeShowBase;
+            var updates = data.Updates ?? new UpdateSettingsData();
+            AutoCheckForUpdates = updates.AutoCheckForUpdates;
+            LastUpdateCheckUtc = updates.LastUpdateCheckUtc;
+            SkippedUpdateVersion = SanitizeVersionToken(updates.SkippedUpdateVersion);
             _loaded = true;
         }
         finally
@@ -103,6 +113,34 @@ public sealed class UserPreferencesService : ObservableObject, IDisposable
         // update this field; the latest disk layout and rules belong to their writers.
         await UpdateAsync(data => data with { MergeShowBase = value }, cancellationToken);
         MergeShowBase = value;
+    }
+
+    public async Task SetAutoCheckForUpdatesAsync(bool enabled, CancellationToken cancellationToken = default)
+    {
+        await UpdateAsync(data => data with
+        {
+            Updates = (data.Updates ?? new UpdateSettingsData()) with { AutoCheckForUpdates = enabled }
+        }, cancellationToken);
+        AutoCheckForUpdates = enabled;
+    }
+
+    public async Task RecordUpdateCheckAsync(DateTimeOffset checkedAtUtc, CancellationToken cancellationToken = default)
+    {
+        await UpdateAsync(data => data with
+        {
+            Updates = (data.Updates ?? new UpdateSettingsData()) with { LastUpdateCheckUtc = checkedAtUtc }
+        }, cancellationToken);
+        LastUpdateCheckUtc = checkedAtUtc;
+    }
+
+    public async Task SetSkippedUpdateVersionAsync(string? version, CancellationToken cancellationToken = default)
+    {
+        var sanitized = SanitizeVersionToken(version);
+        await UpdateAsync(data => data with
+        {
+            Updates = (data.Updates ?? new UpdateSettingsData()) with { SkippedUpdateVersion = sanitized }
+        }, cancellationToken);
+        SkippedUpdateVersion = sanitized;
     }
 
     public async Task<DiffOptions?> LoadRulesAsync(string formatKey, CancellationToken cancellationToken = default)
@@ -244,6 +282,7 @@ public sealed class UserPreferencesService : ObservableObject, IDisposable
             IgnoreCase = rules.IgnoreCase,
             IgnoreLineEndings = rules.IgnoreLineEndings,
             CompareFormatting = rules.CompareFormatting,
+            StrictWordWhitespace = rules.StrictWordWhitespace,
             KeyColumns = columns,
             SpreadsheetRules = (rules.SpreadsheetRules ?? []).Where(rule => rule is not null
                 && rule.HeaderRow >= 0 && rule.DataStartRow > rule.HeaderRow && rule.DataStartRow <= 100000
@@ -273,12 +312,27 @@ public sealed class UserPreferencesService : ObservableObject, IDisposable
     private static double Coordinate(double value) => double.IsFinite(value) && Math.Abs(value) <= 100000
         ? value : double.NaN;
 
+    private static string? SanitizeVersionToken(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return null;
+        var trimmed = value.Trim();
+        return trimmed.Length <= 32 && trimmed.All(ch => char.IsAsciiDigit(ch) || ch == '.') ? trimmed : null;
+    }
+
     private sealed record PreferencesData
     {
         public int SchemaVersion { get; init; } = 1;
         public LayoutData Layout { get; init; } = new();
         public Dictionary<string, DiffOptions> Rules { get; init; } = new(StringComparer.Ordinal);
         public bool MergeShowBase { get; init; }
+        public UpdateSettingsData? Updates { get; init; }
+    }
+
+    private sealed record UpdateSettingsData
+    {
+        public bool AutoCheckForUpdates { get; init; } = true;
+        public DateTimeOffset? LastUpdateCheckUtc { get; init; }
+        public string? SkippedUpdateVersion { get; init; }
     }
 
     private sealed record LayoutData

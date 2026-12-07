@@ -42,6 +42,8 @@ Var DesktopCheckbox
 Var InstallResult
 Var FinishSummary
 Var OwnsRegistration
+Var WaitPid
+Var RelaunchApp
 
 !define MUI_ICON "${ICON_FILE}"
 !define MUI_UNICON "${ICON_FILE}"
@@ -77,6 +79,8 @@ Function .onInit
   StrCpy $BindIntegration 0
   StrCpy $DesktopShortcut 0
   StrCpy $InstallResult 0
+  StrCpy $WaitPid ""
+  StrCpy $RelaunchApp 0
   StrCpy $FinishSummary "Differ 已安装，可以从开始菜单打开。$\r$\n$\r$\n如需用于 SVN 提交前比较，可在集成设置中绑定 TortoiseSVN。"
   ${IfNot} ${IsNativeAMD64}
     !insertmacro VisibleError "此安装包需要 64 位 Windows 10 或 Windows 11。"
@@ -103,6 +107,16 @@ Function .onInit
   ${GetOptions} $0 "/DESKTOP=" $1
   ${If} $1 == "1"
     StrCpy $DesktopShortcut 1
+  ${EndIf}
+  StrCpy $1 ""
+  ${GetOptions} $0 "/WAITPID=" $1
+  ${If} $1 != ""
+    StrCpy $WaitPid $1
+  ${EndIf}
+  StrCpy $1 ""
+  ${GetOptions} $0 "/RELAUNCH=" $1
+  ${If} $1 == "1"
+    StrCpy $RelaunchApp 1
   ${EndIf}
 FunctionEnd
 
@@ -180,21 +194,46 @@ Function OptionsPageLeave
   ${NSD_GetState} $IntegrationCheckbox $BindIntegration
 FunctionEnd
 
+Function WaitForParentProcess
+  ${If} $WaitPid == ""
+  ${OrIf} $WaitPid == "0"
+    Return
+  ${EndIf}
+  DetailPrint "正在等待原 Differ 进程退出..."
+  ; SYNCHRONIZE = 0x00100000. Wait up to 30 seconds for a clean exit; never terminate.
+  System::Call 'kernel32::OpenProcess(i 0x00100000, i 0, i $WaitPid) p.r0'
+  ${If} $0 != 0
+    System::Call 'kernel32::WaitForSingleObject(p r0, i 30000)'
+    System::Call 'kernel32::CloseHandle(p r0)'
+  ${EndIf}
+  Sleep 350
+FunctionEnd
+
 !macro DefineLockCheck Prefix
 Function ${Prefix}CheckFileUnlocked
   Exch $0
   Push $1
+  Push $2
   IfFileExists "$0" 0 unlocked
+  StrCpy $2 0
+retry_lock:
   ; A read/write handle with no sharing detects running images and other locks
   ; without changing file contents or terminating any process.
   System::Call 'kernel32::CreateFileW(w r0, i 0xC0000000, i 0, p 0, i 3, i 0x80, p 0) p.r1'
   ${If} $1 == -1
+    ${If} $WaitPid != ""
+    ${AndIf} $2 < 20
+      IntOp $2 $2 + 1
+      Sleep 250
+      Goto retry_lock
+    ${EndIf}
     !insertmacro VisibleError "安装目录中的文件正在使用或无法写入。请关闭 Differ 以及使用该目录文件的程序，然后重试。"
     SetErrorLevel 1
     Abort
   ${EndIf}
   System::Call 'kernel32::CloseHandle(p r1)'
 unlocked:
+  Pop $2
   Pop $1
   Pop $0
 FunctionEnd
@@ -240,6 +279,7 @@ FunctionEnd
 
 Section "Differ" MainSection
   Call ValidateInstallDirectory
+  Call WaitForParentProcess
   !insertmacro CheckPayloadLocks ""
   Call EnsureWebViewRuntime
   SetOverwrite on
@@ -290,6 +330,10 @@ Section "Differ" MainSection
       !insertmacro VisibleError "$FinishSummary"
     ${EndIf}
   ${EndIf}
+  ${If} $RelaunchApp == 1
+  ${AndIf} $InstallResult == 0
+    Exec '"$INSTDIR\Differ.App.exe"'
+  ${EndIf}
   SetErrorLevel $InstallResult
   Goto installed
 install_failed:
@@ -300,6 +344,10 @@ installed:
 SectionEnd
 
 Function .onInstSuccess
+  ${If} $RelaunchApp == 1
+  ${AndIf} $InstallResult == 0
+    Exec '"$INSTDIR\Differ.App.exe"'
+  ${EndIf}
   SetErrorLevel $InstallResult
 FunctionEnd
 
@@ -310,6 +358,7 @@ FunctionEnd
 Function un.onInit
   SetShellVarContext current
   SetRegView 64
+  StrCpy $WaitPid ""
   StrCpy $OwnsRegistration 0
   ReadRegStr $0 HKCU "${UNINSTALL_KEY}" "InstallLocation"
   ${If} $0 == $INSTDIR

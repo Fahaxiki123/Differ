@@ -29,12 +29,13 @@ public sealed class CsvDiffAdapter(ITextFileReader reader) : IFileDiffAdapter
         DiffRequest request,
         CancellationToken cancellationToken)
     {
-        var oldContent = await reader.ReadWithEncodingAsync(
-                request.BaseFilePath, request.Options.TextEncodingName, cancellationToken)
-            .ConfigureAwait(false);
-        var newContent = await reader.ReadWithEncodingAsync(
-                request.CurrentFilePath, request.Options.TextEncodingName, cancellationToken)
-            .ConfigureAwait(false);
+        var oldTask = reader.ReadWithEncodingAsync(
+            request.BaseFilePath, request.Options.TextEncodingName, cancellationToken);
+        var newTask = reader.ReadWithEncodingAsync(
+            request.CurrentFilePath, request.Options.TextEncodingName, cancellationToken);
+        await Task.WhenAll(oldTask, newTask).ConfigureAwait(false);
+        var oldContent = await oldTask.ConfigureAwait(false);
+        var newContent = await newTask.ConfigureAwait(false);
 
         if (oldContent.IsBinary || newContent.IsBinary)
         {
@@ -79,32 +80,31 @@ public sealed class CsvDiffAdapter(ITextFileReader reader) : IFileDiffAdapter
         IReadOnlyList<string> warnings)
     {
         var sheetRows = new List<ExcelRow>(rows.Count);
+        var rowCellsBuffer = new List<ExcelCell>(32);
         for (var rowIndex = 0; rowIndex < rows.Count; rowIndex++)
         {
             var fields = rows[rowIndex];
-            var cells = new Dictionary<string, ExcelCell>(StringComparer.OrdinalIgnoreCase);
+            rowCellsBuffer.Clear();
+            var excelRowNumber = rowIndex + 1;
             for (var columnIndex = 0; columnIndex < fields.Length; columnIndex++)
             {
                 var value = fields[columnIndex];
-                var column = SpreadsheetDiffEngine.GetColumnLetter(columnIndex);
-                var address = $"{column}{rowIndex + 1}";
-                cells[column] = new ExcelCell(
-                    address,
-                    column,
-                    value,
+                rowCellsBuffer.Add(new ExcelCell(
+                    excelRowNumber,
+                    columnIndex + 1,
                     value,
                     Formula: null,
                     DataType: "s",
-                    StyleIndex: null,
                     Comment: null,
-                    PreserveEmpty: true);
+                    PreserveEmpty: true));
             }
 
+            var cellRow = ExcelCellRow.FromSorted(rowCellsBuffer);
             sheetRows.Add(new ExcelRow(
-                (uint)(rowIndex + 1),
+                (uint)excelRowNumber,
                 Hidden: false,
-                cells,
-                $"{fields.Length}:{SpreadsheetDiffEngine.BuildRowSignature(cells.Values)}"));
+                cellRow,
+                $"{fields.Length}:{SpreadsheetDiffEngine.BuildRowSignature(cellRow)}"));
         }
 
         var sheet = new ExcelSheet(

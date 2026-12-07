@@ -4,17 +4,18 @@
 
 ## 下载
 
-**[下载 Differ 0.21.20 正式版 · Windows x64](https://github.com/Fahaxiki123/Differ/releases/download/v0.21.20/Differ-0.21.20-win-x64-Setup.exe)**
+**[下载 Differ 0.22.0 正式版 · Windows x64](https://github.com/Fahaxiki123/Differ/releases/download/v0.22.0/Differ-0.22.0-win-x64-Setup.exe)**
 
-[发布说明](https://github.com/Fahaxiki123/Differ/releases/tag/v0.21.20) · [SHA-256 校验文件](https://github.com/Fahaxiki123/Differ/releases/download/v0.21.20/Differ-0.21.20-win-x64-Setup.exe.sha256) · [对应源码](https://github.com/Fahaxiki123/Differ/tree/v0.21.20) · [最新稳定版入口](https://github.com/Fahaxiki123/Differ/releases/latest)
+[发布说明](https://github.com/Fahaxiki123/Differ/releases/tag/v0.22.0) · [SHA-256 校验文件](https://github.com/Fahaxiki123/Differ/releases/download/v0.22.0/Differ-0.22.0-win-x64-Setup.exe.sha256) · [对应源码](https://github.com/Fahaxiki123/Differ/tree/v0.22.0) · [最新稳定版入口](https://github.com/Fahaxiki123/Differ/releases/latest)
 
 安装包内含 .NET 10 和 WebView2 离线运行组件，无需 Office，未数字签名。已有安装会在原目录升级；如果已经绑定 TortoiseSVN，无需再次勾选“设为 TortoiseSVN 差异查看器”。
 
-### 0.21.20 更新（2026-11-19）
+### 0.22.0 更新（2026-12-07）
 
-- 修复 Word 对比中普通文字在暗色下变黑的问题：进入“选择段落字符”时，以及有首行或悬挂缩进的段落，现在都使用当前主题的正文颜色。
-- 选字后切换亮暗主题，选区会保留；删除词仍为红色，新增词仍为绿色。原有换色动画不变。
-- 已在保留现有 SVN 绑定的情况下从 0.21.19 原地升级，并从 TortoiseSVN 打开 Word 差异实测了选字和亮暗切换。
+- **软件内检查更新与原地升级**：支持每 24 小时启动静默检查（可在更新窗口关闭，断网静默跳过、不上传任何本地数据）与菜单/首页手动检查；内置更新弹窗展示更新说明与实时下载进度，强制 SHA-256 校验，通过 NSIS 原生 `/WAITPID` & `/RELAUNCH` 优雅关闭原进程并原地静默升级（保留 TortoiseSVN 绑定与偏好设置），当 GitHub API 限流时自动回退至 Web 发布清单。
+- **大表格与大 Word 全面性能优化**：Excel 流式单趟 XML 解析、128 位内容哈希行对齐、惰性展示与拖动预览缓存；Word 启用像素级滚动、轻量 `TextFormatter` 首行/悬挂缩进绘制、可复用表格面板与 `Mode=OneTime` 绑定，显著缓解大文件对比和上下拖动卡顿。
+- **Word 语义空白与 Excel 空白单元格去噪**：Word 默认忽略纯换行/空格/跨工具标题样式造成的假差异（提供“忽略空白 / 严格空白”切换）；Excel 默认跳过末尾残留样式空列/空行与无字空白单元格的误报与“列对应待确认”橙色冲突告警。
+- **全格式统一 16 DIP 差异导航轨 & 最大化边框修复**：Word/RTF、二进制十六进制与只读文本视图全部统一为与代码/Excel 一致的单条 16 DIP 差异导航轨（消除重复滚动条）；修复 `WindowChrome` 最大化时四边约 8px 溢出裁切问题。
 
 ## 使用方式
 

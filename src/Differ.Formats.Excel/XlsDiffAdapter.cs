@@ -30,10 +30,14 @@ public sealed class XlsDiffAdapter : IFileDiffAdapter
     {
         ExcelLogicalWorkbook oldWorkbook;
         ExcelLogicalWorkbook newWorkbook;
-        using (ComparisonMetrics.Measure("excel.parse.base", "Excel"))
-            oldWorkbook = await ExtractAsync(request.BaseFilePath, request.Options.CompareFormatting, cancellationToken).ConfigureAwait(false);
-        using (ComparisonMetrics.Measure("excel.parse.mine", "Excel"))
-            newWorkbook = await ExtractAsync(request.CurrentFilePath, request.Options.CompareFormatting, cancellationToken).ConfigureAwait(false);
+        using (ComparisonMetrics.Measure("excel.parse", "Excel"))
+        {
+            var oldTask = ExtractAsync(request.BaseFilePath, request.Options.CompareFormatting, cancellationToken);
+            var newTask = ExtractAsync(request.CurrentFilePath, request.Options.CompareFormatting, cancellationToken);
+            await Task.WhenAll(oldTask, newTask).ConfigureAwait(false);
+            oldWorkbook = await oldTask.ConfigureAwait(false);
+            newWorkbook = await newTask.ConfigureAwait(false);
+        }
 
         cancellationToken.ThrowIfCancellationRequested();
         var comparison = SpreadsheetDiffEngine.Compare(
@@ -92,10 +96,8 @@ public sealed class XlsDiffAdapter : IFileDiffAdapter
                         workbook.GetSheetAt(sheetIndex),
                         workbook,
                         compareFormatting,
+                        ref hasFormulas,
                         cancellationToken);
-                    hasFormulas |= extracted.Rows
-                        .SelectMany(row => row.Cells.Values)
-                        .Any(cell => cell.Formula is not null);
                     sheets.Add(extracted);
                 }
 
@@ -110,9 +112,11 @@ public sealed class XlsDiffAdapter : IFileDiffAdapter
         ISheet sheet,
         HSSFWorkbook workbook,
         bool compareFormatting,
+        ref bool hasFormulas,
         CancellationToken cancellationToken)
     {
         var rows = new List<ExcelRow>();
+        var rowCellsBuffer = new List<ExcelCell>(64);
         var styles = new Dictionary<short, string>();
         var defaultStyle = compareFormatting
             ? ExcelStyleResolver.ResolveLegacy(workbook.GetCellStyleAt(0), workbook) : null;
@@ -126,7 +130,8 @@ public sealed class XlsDiffAdapter : IFileDiffAdapter
                 continue;
             }
 
-            var cells = new Dictionary<string, ExcelCell>(StringComparer.OrdinalIgnoreCase);
+            rowCellsBuffer.Clear();
+            var excelRowNumber = rowNumber + 1;
             for (var cellNumber = Math.Max((short)0, row.FirstCellNum); cellNumber < row.LastCellNum; cellNumber++)
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -136,10 +141,13 @@ public sealed class XlsDiffAdapter : IFileDiffAdapter
                     continue;
                 }
 
-                var column = SpreadsheetDiffEngine.GetColumnLetter(cellNumber);
-                SpreadsheetGridBudget.Validate(rows.Count + 1, cells.Count + 1, ++cellCount);
-                var address = $"{column}{rowNumber + 1}";
+                SpreadsheetGridBudget.Validate(rows.Count + 1, rowCellsBuffer.Count + 1, ++cellCount);
                 var extracted = ExtractCell(cell);
+                if (extracted.Formula is not null)
+                {
+                    hasFormulas = true;
+                }
+
                 string? styleSignature = null;
                 if (compareFormatting && !styles.TryGetValue(cell.CellStyle.Index, out styleSignature))
                 {
@@ -147,24 +155,23 @@ public sealed class XlsDiffAdapter : IFileDiffAdapter
                     styles.Add(cell.CellStyle.Index, styleSignature);
                 }
 
-                cells[column] = new ExcelCell(
-                    address,
-                    column,
-                    extracted.RawValue,
+                rowCellsBuffer.Add(new ExcelCell(
+                    excelRowNumber,
+                    cellNumber + 1,
                     extracted.DisplayValue,
                     extracted.Formula,
                     extracted.DataType,
-                    (uint)cell.CellStyle.Index,
                     cell.CellComment?.String?.String,
                     styleSignature,
-                    DefaultStyleSignature: defaultStyle);
+                    DefaultStyleSignature: defaultStyle));
             }
 
+            var cellRow = ExcelCellRow.FromSorted(rowCellsBuffer);
             rows.Add(new ExcelRow(
-                (uint)(rowNumber + 1),
+                (uint)excelRowNumber,
                 row.ZeroHeight,
-                cells,
-                rows.Count < 100 ? SpreadsheetDiffEngine.BuildRowSignature(cells.Values) : string.Empty));
+                cellRow,
+                rows.Count < 100 ? SpreadsheetDiffEngine.BuildRowSignature(cellRow) : string.Empty));
         }
 
         var mergedRanges = new string[sheet.NumMergedRegions];

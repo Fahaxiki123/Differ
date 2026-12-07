@@ -40,6 +40,19 @@ public sealed class ComparisonOptionsPresentationTests
         options.SetFormat(FileKind.Word, ".docx");
         Assert.True(options.HasCustomRules);
         options.CompareFormatting = false;
+        Assert.True(options.HasCustomRules);
+        options.IgnoreCase = false;
         Assert.False(options.HasCustomRules);
+        options.StrictWordWhitespace = true;
+        Assert.True(options.HasCustomRules);
+        Assert.True(options.SupportsWhitespace);
+        Assert.True(options.SupportsCase);
+        Assert.True(options.SupportsWordWhitespace);
+        Assert.True(options.ToDiffOptions().StrictWordWhitespace);
+        options.SetFormat(FileKind.Text, ".txt");
+        Assert.False(options.HasCustomRules);
+        Assert.True(options.SupportsWhitespace);
+        Assert.False(options.SupportsWordWhitespace);
+        Assert.False(options.ToDiffOptions().StrictWordWhitespace);
     }
 }

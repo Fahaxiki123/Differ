@@ -53,7 +53,7 @@ public sealed partial class DiffWindowViewModel
         _saveRulesCommand = new AsyncRelayCommand(SaveRulesAsync, () => _preferences is not null && !_isDisposed);
         _restoreRulesCommand = new AsyncRelayCommand(RestoreRulesAsync, () => _preferences is not null && !_isDisposed);
         _toggleIgnoreWhitespaceCommand = new AsyncRelayCommand(ToggleIgnoreWhitespaceAsync,
-            () => Options.SupportsText && _lastAppliedOptions is not null && !IsBusy && !_isDisposed);
+            () => Options.SupportsWhitespace && _lastAppliedOptions is not null && !IsBusy && !_isDisposed);
     }
 
     internal void ConfigureActions(ExternalDiffSessionStore store, Action<ExternalDiffSession> release,
@@ -85,12 +85,14 @@ public sealed partial class DiffWindowViewModel
 
     private void OnSessionOptionsChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
     {
-        if (e.PropertyName == nameof(ComparisonOptionsViewModel.SupportsText))
+        if (e.PropertyName is nameof(ComparisonOptionsViewModel.SupportsText)
+            or nameof(ComparisonOptionsViewModel.SupportsWhitespace))
             _toggleIgnoreWhitespaceCommand.NotifyCanExecuteChanged();
 
         if (e.PropertyName is nameof(ComparisonOptionsViewModel.IgnoreWhitespace)
             or nameof(ComparisonOptionsViewModel.IgnoreCase) or nameof(ComparisonOptionsViewModel.IgnoreLineEndings)
-            or nameof(ComparisonOptionsViewModel.CompareFormatting) or nameof(ComparisonOptionsViewModel.TextEncodingName)
+            or nameof(ComparisonOptionsViewModel.CompareFormatting) or nameof(ComparisonOptionsViewModel.StrictWordWhitespace)
+            or nameof(ComparisonOptionsViewModel.TextEncodingName)
             or nameof(ComparisonOptionsViewModel.KeyColumnsText) or nameof(ComparisonOptionsViewModel.SpreadsheetRules))
         {
             _loadCancellation?.Cancel();
@@ -105,6 +107,7 @@ public sealed partial class DiffWindowViewModel
         Options.HasPendingChanges = CurrentDocument is not null && (applied is null
             || current.IgnoreWhitespace != applied.IgnoreWhitespace || current.IgnoreCase != applied.IgnoreCase
             || current.IgnoreLineEndings != applied.IgnoreLineEndings || current.CompareFormatting != applied.CompareFormatting
+            || current.StrictWordWhitespace != applied.StrictWordWhitespace
             || !string.Equals(current.TextEncodingName, applied.TextEncodingName, StringComparison.OrdinalIgnoreCase)
             || !current.KeyColumns.SequenceEqual(applied.KeyColumns, StringComparer.OrdinalIgnoreCase)
             || !current.SpreadsheetRules.SequenceEqual(applied.SpreadsheetRules));
@@ -114,7 +117,7 @@ public sealed partial class DiffWindowViewModel
 
     private async Task ToggleIgnoreWhitespaceAsync(CancellationToken cancellationToken)
     {
-        if (!Options.SupportsText || _lastAppliedOptions is not { } applied || IsBusy || _isDisposed) return;
+        if (!Options.SupportsWhitespace || _lastAppliedOptions is not { } applied || IsBusy || _isDisposed) return;
         var toggled = applied with { IgnoreWhitespace = !applied.IgnoreWhitespace };
         // Keep other staged advanced rules separate from the rules used by the current comparison.
         Options.IgnoreWhitespace = toggled.IgnoreWhitespace;
@@ -214,6 +217,7 @@ public sealed partial class DiffWindowViewModel
         if (applied.IgnoreWhitespace) rules.Add(Strings.IgnoreWhitespace);
         if (applied.IgnoreCase) rules.Add(Strings.IgnoreCase);
         if (applied.IgnoreLineEndings) rules.Add(Strings.IgnoreLineEndings);
+        if (applied.StrictWordWhitespace) rules.Add(Strings.StrictWordWhitespace);
         if (applied.CompareFormatting) rules.Add(Strings.CompareFormatting);
         if (applied.KeyColumns.Count > 0) rules.Add($"{Strings.KeyColumnsLabel}: {string.Join(",", applied.KeyColumns)}");
         return rules.Count == 0 ? Strings.RulesDefault : string.Join(" · ", rules);

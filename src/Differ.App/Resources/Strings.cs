@@ -91,6 +91,7 @@ public static class Strings
     public static string IgnoreCase => Get();
     public static string IgnoreLineEndings => Get();
     public static string CompareFormatting => Get();
+    public static string StrictWordWhitespace => Get();
     public static string TextEncoding => Get();
     public static string AutomaticEncoding => Get();
     public static string ApplyComparisonOptions => Get();

@@ -44,17 +44,16 @@
                 <Setter Property="Height" Value="{StaticResource Ui.SpreadsheetRowHeight}" />
                 <Setter Property="MinHeight" Value="{StaticResource Ui.SpreadsheetRowHeight}" />
                 <Setter Property="MaxHeight" Value="{StaticResource Ui.SpreadsheetRowHeight}" />
-                <Setter Property="Background" Value="{DynamicResource PanelBrush}" />
+                <Setter Property="Background" Value="Transparent" />
                 <Setter Property="BorderThickness" Value="0" />
-                <Setter Property="Foreground" Value="{DynamicResource InkBrush}" />
                 <Setter Property="FocusVisualStyle" Value="{x:Null}" />
                 <Style.Triggers>
-                    <DataTrigger Binding="{Binding IsCollapsed}" Value="True">
+                    <DataTrigger Binding="{Binding IsCollapsed, Mode=OneTime}" Value="True">
                         <Setter Property="Template">
                             <Setter.Value>
                                 <ControlTemplate TargetType="DataGridRow">
-                                    <Button Command="{Binding ExpandCommand}"
-                                            Content="{Binding CollapsedLabel}"
+                                    <Button Command="{Binding ExpandCommand, Mode=OneTime}"
+                                            Content="{Binding CollapsedLabel, Mode=OneTime}"
                                             MinHeight="0"
                                             Background="{DynamicResource GutterBackgroundBrush}"
                                             Foreground="{DynamicResource MutedInkBrush}"
@@ -102,34 +101,6 @@
                 <MenuItem Click="CopyBaseRow_Click" Header="{x:Static resources:Strings.CopyBaseRow}" />
                 <MenuItem Click="CopyMineRow_Click" Header="{x:Static resources:Strings.CopyMineRow}" />
             </ContextMenu>
-            <DataTemplate x:Key="BaseRowNumberTemplate">
-                <Grid Background="{DynamicResource Dui.Surface.PaneHeader}" ToolTip="{Binding KindLabel}">
-                    <Border x:Name="StateMarker" Width="3" HorizontalAlignment="Left" Background="Transparent" />
-                    <TextBlock Margin="7,0,6,0" HorizontalAlignment="Right" VerticalAlignment="Center" Foreground="{DynamicResource Dui.Text.Secondary}" FontFamily="Cascadia Mono, Consolas" FontSize="{StaticResource Ui.MetadataFontSize}" Text="{Binding BaseRowNumberText}" />
-                </Grid>
-                <DataTemplate.Triggers>
-                    <DataTrigger Binding="{Binding Kind}" Value="{x:Static models:DiffKind.Added}"><Setter TargetName="StateMarker" Property="Background" Value="{DynamicResource Diff.Row.Added.Border}" /></DataTrigger>
-                    <DataTrigger Binding="{Binding Kind}" Value="{x:Static models:DiffKind.Deleted}"><Setter TargetName="StateMarker" Property="Background" Value="{DynamicResource Diff.Row.Deleted.Border}" /></DataTrigger>
-                    <DataTrigger Binding="{Binding Kind}" Value="{x:Static models:DiffKind.Modified}"><Setter TargetName="StateMarker" Property="Background" Value="{DynamicResource Diff.Row.Modified.Border}" /></DataTrigger>
-                    <DataTrigger Binding="{Binding Kind}" Value="{x:Static models:DiffKind.Moved}"><Setter TargetName="StateMarker" Property="Background" Value="{DynamicResource Diff.Row.Moved.Border}" /></DataTrigger>
-                    <DataTrigger Binding="{Binding Kind}" Value="{x:Static models:DiffKind.Conflict}"><Setter TargetName="StateMarker" Property="Background" Value="{DynamicResource Diff.Row.Conflict.Border}" /></DataTrigger>
-                    <DataTrigger Binding="{Binding Kind}" Value="{x:Static models:DiffKind.Unsupported}"><Setter TargetName="StateMarker" Property="Background" Value="{DynamicResource Diff.Row.Unsupported.Border}" /></DataTrigger>
-                </DataTemplate.Triggers>
-            </DataTemplate>
-            <DataTemplate x:Key="MineRowNumberTemplate">
-                <Grid Background="{DynamicResource Dui.Surface.PaneHeader}" ToolTip="{Binding KindLabel}">
-                    <Border x:Name="StateMarker" Width="3" HorizontalAlignment="Left" Background="Transparent" />
-                    <TextBlock Margin="7,0,6,0" HorizontalAlignment="Right" VerticalAlignment="Center" Foreground="{DynamicResource Dui.Text.Secondary}" FontFamily="Cascadia Mono, Consolas" FontSize="{StaticResource Ui.MetadataFontSize}" Text="{Binding MineRowNumberText}" />
-                </Grid>
-                <DataTemplate.Triggers>
-                    <DataTrigger Binding="{Binding Kind}" Value="{x:Static models:DiffKind.Added}"><Setter TargetName="StateMarker" Property="Background" Value="{DynamicResource Diff.Row.Added.Border}" /></DataTrigger>
-                    <DataTrigger Binding="{Binding Kind}" Value="{x:Static models:DiffKind.Deleted}"><Setter TargetName="StateMarker" Property="Background" Value="{DynamicResource Diff.Row.Deleted.Border}" /></DataTrigger>
-                    <DataTrigger Binding="{Binding Kind}" Value="{x:Static models:DiffKind.Modified}"><Setter TargetName="StateMarker" Property="Background" Value="{DynamicResource Diff.Row.Modified.Border}" /></DataTrigger>
-                    <DataTrigger Binding="{Binding Kind}" Value="{x:Static models:DiffKind.Moved}"><Setter TargetName="StateMarker" Property="Background" Value="{DynamicResource Diff.Row.Moved.Border}" /></DataTrigger>
-                    <DataTrigger Binding="{Binding Kind}" Value="{x:Static models:DiffKind.Conflict}"><Setter TargetName="StateMarker" Property="Background" Value="{DynamicResource Diff.Row.Conflict.Border}" /></DataTrigger>
-                    <DataTrigger Binding="{Binding Kind}" Value="{x:Static models:DiffKind.Unsupported}"><Setter TargetName="StateMarker" Property="Background" Value="{DynamicResource Diff.Row.Unsupported.Border}" /></DataTrigger>
-                </DataTemplate.Triggers>
-            </DataTemplate>
         </ResourceDictionary>
     </UserControl.Resources>
 
@@ -143,6 +114,7 @@
         <ContentControl x:Name="MineHeaderHost" Grid.Row="0" Grid.Column="2" />
         <DataGrid x:Name="BaseSpreadsheetGrid" Grid.Row="1" Grid.Column="0"
                   AutomationProperties.Name="{x:Static resources:Strings.BaseSide}"
+                  Background="{DynamicResource PanelBrush}"
                   AutoGenerateColumns="False" CanUserResizeColumns="False"
                   CanUserResizeRows="False" CanUserSortColumns="False"
                   CellStyle="{StaticResource SpreadsheetCellStyle}"
@@ -163,11 +135,12 @@
                   ScrollViewer.VerticalScrollBarVisibility="Hidden"
                   VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.CacheLength="0"
                   VirtualizingPanel.VirtualizationMode="Recycling">
-            <DataGrid.Columns><DataGridTemplateColumn Width="50" CellTemplate="{StaticResource BaseRowNumberTemplate}" Header="" /></DataGrid.Columns>
+            <DataGrid.Columns><controls:SpreadsheetRowNumberColumn Width="50" IsBaseSide="True" Header="" /></DataGrid.Columns>
         </DataGrid>
         <Border Grid.Column="1" Grid.RowSpan="2" Background="{DynamicResource Dui.Border.Subtle}" />
         <DataGrid x:Name="MineSpreadsheetGrid" Grid.Row="1" Grid.Column="2"
                   AutomationProperties.Name="{x:Static resources:Strings.MineSide}"
+                  Background="{DynamicResource PanelBrush}"
                   AutoGenerateColumns="False" CanUserResizeColumns="False"
                   CanUserResizeRows="False" CanUserSortColumns="False"
                   CellStyle="{StaticResource SpreadsheetCellStyle}"
@@ -188,7 +161,7 @@
                   ScrollViewer.VerticalScrollBarVisibility="Hidden"
                   VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.CacheLength="0"
                   VirtualizingPanel.VirtualizationMode="Recycling">
-            <DataGrid.Columns><DataGridTemplateColumn Width="50" CellTemplate="{StaticResource MineRowNumberTemplate}" Header="" /></DataGrid.Columns>
+            <DataGrid.Columns><controls:SpreadsheetRowNumberColumn Width="50" IsBaseSide="False" Header="" /></DataGrid.Columns>
         </DataGrid>
         <controls:SpreadsheetDragSurface x:Name="DragSurface" Grid.RowSpan="2" Grid.ColumnSpan="3"
                                          IsHitTestVisible="False" Focusable="False" />

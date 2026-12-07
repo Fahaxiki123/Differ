@@ -115,6 +115,12 @@
                         <WrapPanel Margin="0,13,0,0">
                             <Button Click="OpenCompare_Click" Content="{x:Static resources:FileOpenStrings.OpenCompare}" />
                             <Button Margin="8,0,0,0" Click="OpenMerge_Click" Content="{x:Static resources:FileOpenStrings.OpenMerge}" />
+                            <Button x:Name="CheckUpdatesButton" Margin="8,0,0,0" Click="CheckUpdates_Click"
+                                    Content="{x:Static resources:UpdateStrings.CheckForUpdatesButton}" />
+                            <Button x:Name="AvailableUpdateBadge" Margin="8,0,0,0"
+                                    Style="{StaticResource PrimaryButton}"
+                                    Click="OpenAvailableUpdate_Click"
+                                    Visibility="Collapsed" />
                         </WrapPanel>
                         <StackPanel Margin="0,13,0,0"
                                     Orientation="Horizontal">
@@ -231,9 +237,14 @@
                     <Button Click="Close_Click"
                             Content="{x:Static resources:Strings.CloseWindow}" />
                 </StackPanel>
-                <TextBlock VerticalAlignment="Center"
-                           Foreground="{DynamicResource MutedInkBrush}"
-                           Text="{x:Static resources:Strings.ExternalDiffSubtitle}" />
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <TextBlock VerticalAlignment="Center"
+                               Foreground="{DynamicResource MutedInkBrush}"
+                               Text="{x:Static resources:Strings.ExternalDiffSubtitle}" />
+                    <TextBlock x:Name="VersionStatusText" Margin="12,0,0,0" VerticalAlignment="Center"
+                               Foreground="{DynamicResource MutedInkBrush}"
+                               FontSize="12" />
+                </StackPanel>
             </DockPanel>
         </Border>
     </Grid>

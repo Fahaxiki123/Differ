@@ -145,6 +145,105 @@ public sealed class PresentationAllocationTests
         Assert.Equal(newText, sheet.SelectedCell?.MineText);
     }
 
+    [Fact]
+    public void CompactAndDeferredSpreadsheetModelsPreserveCellSharingAndOverviewSemantics()
+    {
+        const int rowCount = 40;
+        string[] columnKeys = ["field-00000", "field-00001"];
+        string?[] colLetters = ["A", "B"];
+        var columns = new[]
+        {
+            new SpreadsheetColumnMatch { LogicalId = "field-00000", OldColumn = "A", NewColumn = "A", Kind = DiffKind.Unchanged },
+            new SpreadsheetColumnMatch { LogicalId = "field-00001", OldColumn = "B", NewColumn = "B", Kind = DiffKind.Unchanged }
+        };
+        var rowMatches = new SpreadsheetRowMatch[rowCount];
+        var rows = new TabularDiffRow[rowCount];
+        var unchangedPacked = new List<ulong>();
+        var eagerNodes = new List<DiffNode>();
+        for (var i = 0; i < rowCount; i++)
+        {
+            var rowNum = i + 1;
+            var changed = i == 10;
+            rowMatches[i] = new SpreadsheetRowMatch
+            {
+                LogicalId = $"record-{i:D7}",
+                OldRow = rowNum,
+                NewRow = rowNum,
+                Kind = DiffKind.Unchanged
+            };
+            var cells = new[]
+            {
+                new CompactTabularCell($"id-{rowNum}", $"id-{rowNum}", $"id-{rowNum}", $"id-{rowNum}", DiffKind.Unchanged, false, SpreadsheetCellChange.None),
+                new CompactTabularCell($"val-{rowNum}", changed ? "updated" : $"val-{rowNum}", $"val-{rowNum}", changed ? "updated" : $"val-{rowNum}",
+                    changed ? DiffKind.Modified : DiffKind.Unchanged, false, changed ? SpreadsheetCellChange.Value : SpreadsheetCellChange.None)
+            };
+            unchangedPacked.Add(DeferredSpreadsheetNodeList.Pack(0, i, 0));
+            if (!changed)
+            {
+                unchangedPacked.Add(DeferredSpreadsheetNodeList.Pack(0, i, 1));
+            }
+            else
+            {
+                eagerNodes.Add(new DiffNode
+                {
+                    StableId = "cell:Sheet1:B11:Sheet1:B11",
+                    Path = "Sheet1!B11",
+                    Kind = DiffKind.Modified,
+                    OldValue = "val-11",
+                    NewValue = "updated",
+                    OldIndex = 11,
+                    NewIndex = 11,
+                    SectionKey = "Sheet1",
+                    Metadata = new Dictionary<string, string> { ["column"] = "field-00001" }
+                });
+            }
+
+            rows[i] = new TabularDiffRow
+            {
+                StableId = $"table-row:Sheet1:{rowNum}:{rowNum}",
+                OldIndex = rowNum,
+                NewIndex = rowNum,
+                Kind = changed ? DiffKind.Modified : DiffKind.Unchanged,
+                Cells = new CompactTabularCellList(cells, columnKeys, colLetters, colLetters, rowNum, rowNum)
+            };
+        }
+
+        var source = new DeferredSheetNodeSource("Sheet1", rows, columns, rowMatches);
+        var deferredNodes = new DeferredSpreadsheetNodeList(eagerNodes, [source], unchangedPacked.ToArray());
+        var document = new DiffDocument
+        {
+            RelativePath = "compact.xlsx",
+            FileKind = FileKind.Excel,
+            Nodes = deferredNodes,
+            Summary = DiffSummary.FromNodes(deferredNodes),
+            Sections = ["Sheet1"],
+            TabularSections = [new TabularDiffSection
+            {
+                Key = "Sheet1",
+                Columns = ["A", "B"],
+                Rows = rows,
+                ColumnMatches = columns,
+                RowMatches = rowMatches
+            }]
+        };
+
+        var presentation = ComparisonPresentationBuilder.Build(document, CancellationToken.None);
+        var sheet = Assert.Single(presentation.WorksheetTabs);
+        Assert.Equal(rowCount * 2, presentation.AllRows.Count);
+        Assert.Equal(1, presentation.Summary.Changed);
+        Assert.Equal(rowCount * 2 - 1, presentation.Summary.Unchanged);
+        Assert.Same(sheet.Rows[0].BaseCells[0], sheet.Rows[0].MineCells[0]);
+        Assert.NotSame(sheet.Rows[10].BaseCells[1], sheet.Rows[10].MineCells[1]);
+        Assert.Equal("val-11", sheet.Rows[10].BaseCells[1].Text);
+        Assert.Equal("updated", sheet.Rows[10].MineCells[1].Text);
+        Assert.Equal("A1\r\nid-1".Replace("\r\n", Environment.NewLine, StringComparison.Ordinal), sheet.Rows[0].BaseCells[0].ToolTipText);
+        Assert.Equal(rowCount, sheet.OverviewRows.Count);
+        Assert.Contains("updated", sheet.OverviewRows[10].NewValue, StringComparison.Ordinal);
+        Assert.True(sheet.Rows[10].MatchesSearch(1, "updated", StringComparison.Ordinal, differencesOnly: true));
+        Assert.False(sheet.Rows[0].MatchesSearch(0, "id-1", StringComparison.Ordinal, differencesOnly: true));
+        Assert.True(sheet.Rows[0].MatchesSearch(0, "id-1", StringComparison.Ordinal, differencesOnly: false));
+    }
+
     private static TabularDiffCell Cell(string key, string oldAddress, string newAddress,
         string oldText, string newText) => new()
         {

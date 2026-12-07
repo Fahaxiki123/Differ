@@ -197,10 +197,16 @@ internal static class WordUnitAligner
         }
     }
 
+    internal static WhitespaceComparisonMode GetWhitespaceMode(DiffOptions options) =>
+        options.IgnoreWhitespace
+            ? WhitespaceComparisonMode.IgnoreAll
+            : options.StrictWordWhitespace
+                ? WhitespaceComparisonMode.Exact
+                : WhitespaceComparisonMode.Semantic;
+
     internal static string Normalize(string value, DiffOptions options)
     {
-        if (options.IgnoreWhitespace) value = string.Concat(value.Where(character => !char.IsWhiteSpace(character)));
-        return options.IgnoreCase ? value.ToUpperInvariant() : value;
+        return SemanticTextNormalizer.Normalize(value, GetWhitespaceMode(options), options.IgnoreCase);
     }
 
     private static PreparedUnit[] Prepare(IReadOnlyList<WordAlignmentUnit> units, DiffOptions options, CancellationToken cancellationToken)
@@ -214,13 +220,30 @@ internal static class WordUnitAligner
             var block = unit.Blocks[0];
             var scope = block.Path.Contains('/') ? block.Path[..block.Path.IndexOf('/', StringComparison.Ordinal)] : string.Empty;
             var heading = IsHeading(block);
-            result[index] = new PreparedUnit($"{scope}:{unit.Kind}:{heading}:{text}", text, unit.Kind, scope, heading);
+            // Keep heading status for section anchoring without splitting
+            // identical paragraphs whose styleId differs across Word/WPS/AI tools.
+            result[index] = new PreparedUnit($"{scope}:{unit.Kind}:{text}", text, unit.Kind, scope, heading);
         }
         return result;
     }
 
     private static bool IsHeading(WordBlock block)
     {
+        if (block.Metadata.TryGetValue("word.outlineLevel", out var outlineLevel)
+            && int.TryParse(outlineLevel, System.Globalization.NumberStyles.None,
+                System.Globalization.CultureInfo.InvariantCulture, out var level)
+            && level is >= 0 and <= 8)
+        {
+            return true;
+        }
+
+        var styleName = block.Metadata.GetValueOrDefault("word.styleName") ?? string.Empty;
+        if (styleName.StartsWith("heading", StringComparison.OrdinalIgnoreCase)
+            || styleName.StartsWith("标题", StringComparison.Ordinal))
+        {
+            return true;
+        }
+
         var style = block.Metadata.GetValueOrDefault("word.styleId") ?? string.Empty;
         if (style.StartsWith("Heading", StringComparison.OrdinalIgnoreCase)
             || style.StartsWith("标题", StringComparison.Ordinal)) return true;
@@ -231,13 +254,13 @@ internal static class WordUnitAligner
     private static double Similarity(PreparedUnit left, PreparedUnit right)
     {
         if (left.Key == right.Key) return 1;
-        if (left.Kind != right.Kind || left.Scope != right.Scope || left.IsHeading != right.IsHeading) return 0;
+        if (left.Kind != right.Kind || left.Scope != right.Scope) return 0;
         if (left.Text.Length == 0 || right.Text.Length == 0) return 0;
         var lengthRatio = (double)Math.Min(left.Text.Length, right.Text.Length) / Math.Max(left.Text.Length, right.Text.Length);
         if (lengthRatio < 0.4 && left.Kind != "Table") return 0;
         var a = left.Bigrams;
         var b = right.Bigrams;
-        var overlap = a.Count < b.Count ? a.Count(b.Contains) : b.Count(a.Contains);
+        var overlap = a.Count < b.Count ? CountOverlap(a, b) : CountOverlap(b, a);
         var dice = a.Count + b.Count == 0 ? 0 : 2d * overlap / (a.Count + b.Count);
         if (left.Kind == "Table") return dice >= 0.12 ? Math.Max(0.5, dice) : 0;
         // Short strings benefit from bounded edit distance, especially a single
@@ -246,6 +269,20 @@ internal static class WordUnitAligner
         if (Math.Max(left.Text.Length, right.Text.Length) <= 128)
             dice = Math.Max(dice, EditSimilarity(left.Text, right.Text));
         return dice * Math.Sqrt(lengthRatio);
+    }
+
+    private static int CountOverlap(HashSet<uint> smaller, HashSet<uint> larger)
+    {
+        var count = 0;
+        foreach (var item in smaller)
+        {
+            if (larger.Contains(item))
+            {
+                count++;
+            }
+        }
+
+        return count;
     }
 
     private static double EditSimilarity(string left, string right)
@@ -266,14 +303,16 @@ internal static class WordUnitAligner
 
     private sealed record PreparedUnit(string Key, string Text, string Kind, string Scope, bool IsHeading)
     {
-        private HashSet<string>? _bigrams;
-        public HashSet<string> Bigrams => _bigrams ??= CreateBigrams(Text);
-        private static HashSet<string> CreateBigrams(string text)
+        private HashSet<uint>? _bigrams;
+        public HashSet<uint> Bigrams => _bigrams ??= CreateBigrams(Text);
+        private static HashSet<uint> CreateBigrams(string text)
         {
-            var result = new HashSet<string>(StringComparer.Ordinal);
-            if (text.Length < 2) { result.Add(text); return result; }
+            var result = new HashSet<uint>();
+            if (text.Length == 0) return result;
+            if (text.Length == 1) { result.Add(text[0]); return result; }
             var stride = Math.Max(1, text.Length / DiffPerformanceOptions.MaximumWordSimilarityTextSamples);
-            for (var index = 0; index < text.Length - 1; index += stride) result.Add(text.Substring(index, 2));
+            for (var index = 0; index < text.Length - 1; index += stride)
+                result.Add(((uint)text[index] << 16) | text[index + 1]);
             return result;
         }
     }

@@ -5,13 +5,23 @@ using Differ.Formats.Excel.Resources;
 
 namespace Differ.Formats.Excel;
 
-internal sealed record LogicalSpreadsheetComparison(TabularDiffSection Section, IReadOnlyList<DiffNode> Nodes);
+internal sealed record LogicalSpreadsheetComparison(
+    TabularDiffSection Section,
+    IReadOnlyList<DiffNode> Nodes,
+    DeferredSheetNodeSource DeferredSource);
 
 /// <summary>A single mapped cell pass feeds the grid, counts and navigation.</summary>
 internal static class LogicalSpreadsheetComparer
 {
-    public static LogicalSpreadsheetComparison Compare(SheetPair pair, DiffOptions options, string? fileName,
-        List<string> warnings, long priorGridCells, CancellationToken cancellationToken)
+    public static LogicalSpreadsheetComparison Compare(
+        SheetPair pair,
+        DiffOptions options,
+        string? fileName,
+        List<string> warnings,
+        long priorGridCells,
+        int sheetIndex,
+        List<ulong> unchangedPacked,
+        CancellationToken cancellationToken)
     {
         var sheet = pair.NewSheet?.Name ?? pair.OldSheet!.Name;
         ColumnMapping mapping;
@@ -24,11 +34,42 @@ internal static class LogicalSpreadsheetComparer
         using (ComparisonMetrics.Measure("excel.rows", "Excel", pair.NewSheet?.Rows.Count ?? 0))
             matches = LogicalRowMapper.Build(pair, mapping, warnings, cancellationToken);
         SpreadsheetGridBudget.Validate(matches.Count, columns.Length, priorGridCells + (long)matches.Count * columns.Length);
-        var formulas = new MappedFormulaComparer(columns, matches);
+
+        // Pre-resolve column metadata arrays once so the inner row x column loop
+        // performs O(1) integer indexing with zero per-cell string allocations.
+        var columnCount = columns.Length;
+        var columnKeys = new string[columnCount];
+        var oldColumnLetters = new string?[columnCount];
+        var newColumnLetters = new string?[columnCount];
+        var oldColumnNumbers = new int[columnCount];
+        var newColumnNumbers = new int[columnCount];
+        var skipColumnNodes = new bool[columnCount];
+        var columnIsAmbiguous = new bool[columnCount];
+        for (var colIndex = 0; colIndex < columnCount; colIndex++)
+        {
+            var column = columns[colIndex];
+            columnKeys[colIndex] = column.LogicalId;
+            oldColumnLetters[colIndex] = column.OldColumn;
+            newColumnLetters[colIndex] = column.NewColumn;
+            oldColumnNumbers[colIndex] = column.OldColumn is not null
+                ? SpreadsheetGridBudget.ColumnNumber(column.OldColumn) : 0;
+            newColumnNumbers[colIndex] = column.NewColumn is not null
+                ? SpreadsheetGridBudget.ColumnNumber(column.NewColumn) : 0;
+            columnIsAmbiguous[colIndex] = column.Confidence == MappingConfidence.Ambiguous;
+            skipColumnNodes[colIndex] = column.Kind is DiffKind.Added or DiffKind.Deleted || columnIsAmbiguous[colIndex];
+        }
+
+        // Lazy: avoid allocating two N-row Dictionaries when the sheet has no formulas.
+        MappedFormulaComparer? formulas = null;
         var rows = new List<TabularDiffRow>(matches.Count);
+        var rowMatchesArray = new SpreadsheetRowMatch[matches.Count];
         var nodes = new List<DiffNode>();
         var formulaUnsupported = false;
-        using var cellMeasure = ComparisonMetrics.Measure("excel.cells", "Excel", (long)matches.Count * columns.Length);
+        var oldSheetName = pair.OldSheet?.Name ?? sheet;
+        var compareFormatting = options.CompareFormatting;
+        var includeUnchanged = options.IncludeUnchanged;
+
+        using var cellMeasure = ComparisonMetrics.Measure("excel.cells", "Excel", (long)matches.Count * columnCount);
         foreach (var column in columns)
         {
             if (column.Kind is DiffKind.Added or DiffKind.Deleted)
@@ -48,76 +89,127 @@ internal static class LogicalSpreadsheetComparer
                 string.Join(", ", matches.Where(row => row.Match.Kind == DiffKind.Moved).Take(40).Select(row => row.Match.OldRow)),
                 string.Join(", ", matches.Where(row => row.Match.Kind == DiffKind.Moved).Take(40).Select(row => row.Match.NewRow)), null, null));
 
-        foreach (var row in matches)
+        for (var rowIndex = 0; rowIndex < matches.Count; rowIndex++)
         {
-            cancellationToken.ThrowIfCancellationRequested();
+            if ((rowIndex & 255) == 0) cancellationToken.ThrowIfCancellationRequested();
+            var row = matches[rowIndex];
+            rowMatchesArray[rowIndex] = row.Match;
             var rowId = $"table-row:{sheet}:{row.Match.OldRow}:{row.Match.NewRow}";
-            if (row.Match.Kind is DiffKind.Added or DiffKind.Deleted)
+            var rowIsStructural = row.Match.Kind is DiffKind.Added or DiffKind.Deleted;
+            if (rowIsStructural)
                 nodes.Add(StructureNode(rowId, sheet, row.Match.IsHeader ? ExcelStrings.MappingHeaderRowLabel : ExcelStrings.MappingDataRowLabel, row.Match.Kind,
                     row.Match.OldRow?.ToString(CultureInfo.InvariantCulture), row.Match.NewRow?.ToString(CultureInfo.InvariantCulture),
                     row.Match.OldRow, row.Match.NewRow));
-            var cells = new List<TabularDiffCell>(columns.Length);
-            foreach (var column in columns)
+
+            var cells = new CompactTabularCell[columnCount];
+            var oldRow = row.Old;
+            var newRow = row.New;
+            var oldCells = oldRow?.Cells;
+            var newCells = newRow?.Cells;
+            var rowHasDiff = false;
+            var rowHasConflict = false;
+
+            for (var colIndex = 0; colIndex < columnCount; colIndex++)
             {
-                cancellationToken.ThrowIfCancellationRequested();
-                var left = Cell(row.Old, column.OldColumn);
-                var right = Cell(row.New, column.NewColumn);
-                var kind = SpreadsheetDiffEngine.DetermineCellKind(left, right, options.CompareFormatting);
+                var oldColNum = oldColumnNumbers[colIndex];
+                var newColNum = newColumnNumbers[colIndex];
+                ExcelCell? left = oldCells is not null && oldColNum > 0 && oldCells.TryGetCell(oldColNum, out var foundLeft)
+                    ? foundLeft : null;
+                ExcelCell? right = newCells is not null && newColNum > 0 && newCells.TryGetCell(newColNum, out var foundRight)
+                    ? foundRight : null;
+
+                var kind = SpreadsheetDiffEngine.DetermineCellKind(left, right, compareFormatting);
                 var referenceAdjustment = false;
-                if (left?.Formula is not null && right?.Formula is not null)
+                if (left is { Formula: not null } leftFormula && right is { Formula: not null } rightFormula)
                 {
-                    var equivalent = formulas.Equivalent(left.Formula, right.Formula, out var supported);
-                    if (!supported && left.Formula != right.Formula) formulaUnsupported = true;
-                    if (equivalent && left.Formula != right.Formula)
+                    formulas ??= new MappedFormulaComparer(columns, matches);
+                    var equivalent = formulas.Equivalent(leftFormula.Formula, rightFormula.Formula, out var supported);
+                    if (!supported && leftFormula.Formula != rightFormula.Formula) formulaUnsupported = true;
+                    if (equivalent && leftFormula.Formula != rightFormula.Formula)
                     {
-                        var normalizedRight = right with { Formula = left.Formula };
-                        kind = SpreadsheetDiffEngine.DetermineCellKind(left, normalizedRight, options.CompareFormatting);
+                        var normalizedRight = rightFormula with { Formula = leftFormula.Formula };
+                        kind = SpreadsheetDiffEngine.DetermineCellKind(left, normalizedRight, compareFormatting);
                         referenceAdjustment = true;
                     }
                     else if (!equivalent) kind = DiffKind.Modified;
                 }
-                if (column.Confidence == MappingConfidence.Ambiguous && (left is not null || right is not null)) kind = DiffKind.Conflict;
-                var flags = CellChanges(left, right, kind, referenceAdjustment, options.CompareFormatting);
-                cells.Add(new TabularDiffCell
+
+                if (columnIsAmbiguous[colIndex]
+                    && (kind != DiffKind.Unchanged
+                        || !SpreadsheetDiffEngine.IsEmptyCell(left, compareFormatting)
+                        || !SpreadsheetDiffEngine.IsEmptyCell(right, compareFormatting)))
                 {
-                    ColumnKey = column.LogicalId,
-                    OldAddress = Address(row.Old, column.OldColumn),
-                    NewAddress = Address(row.New, column.NewColumn),
-                    OldValue = SpreadsheetDiffEngine.FormatGridCellValue(left),
-                    NewValue = SpreadsheetDiffEngine.FormatGridCellValue(right),
-                    OldDetails = CellDetails(left, flags),
-                    NewDetails = CellDetails(right, flags),
-                    Kind = kind,
-                    IsStructuralReferenceAdjustment = referenceAdjustment,
-                    ChangeFlags = flags
-                });
-                // Structural additions have one navigation event. Their values
-                // remain complete in the grid, search and export projection.
-                if (column.Kind is DiffKind.Added or DiffKind.Deleted || row.Match.Kind is DiffKind.Added or DiffKind.Deleted
-                    || column.Confidence == MappingConfidence.Ambiguous) continue;
-                if (referenceAdjustment)
-                    nodes.Add(StructureNode($"formula-reference:{sheet}:{row.Match.LogicalId}:{column.LogicalId}", sheet,
-                        ExcelStrings.MappingFormulaAdjustmentLabel, DiffKind.Moved, left?.Formula, right?.Formula, row.Match.OldRow, row.Match.NewRow));
-                if (kind == DiffKind.Unchanged && !options.IncludeUnchanged) continue;
-                if (left is null && right is null) continue;
-                if (kind == DiffKind.Unchanged)
+                    kind = DiffKind.Conflict;
+                }
+                var flags = CellChanges(left, right, kind, referenceAdjustment, compareFormatting);
+
+                if (kind != DiffKind.Unchanged)
                 {
-                    // No per-cell metadata dictionaries for unchanged context.
-                    nodes.Add(new DiffNode
-                    {
-                        StableId = $"cell:{sheet}:{row.Match.LogicalId}:{column.LogicalId}",
-                        Path = $"{sheet}!{Address(row.New, column.NewColumn) ?? Address(row.Old, column.OldColumn)}",
-                        Kind = kind,
-                        OldValue = left?.DisplayValue,
-                        NewValue = right?.DisplayValue,
-                        OldIndex = row.Match.OldRow,
-                        NewIndex = row.Match.NewRow,
-                        SectionKey = sheet
-                    });
+                    rowHasDiff = true;
+                    if (kind == DiffKind.Conflict) rowHasConflict = true;
+                }
+
+                string? oldGridValue;
+                string? newGridValue;
+                string? oldDetails;
+                string? newDetails;
+                if (kind == DiffKind.Unchanged && flags == SpreadsheetCellChange.None)
+                {
+                    oldGridValue = SpreadsheetDiffEngine.FormatGridCellValue(left);
+                    newGridValue = SpreadsheetDiffEngine.FormatGridCellValue(right);
+                    oldDetails = left is { Formula: not null } ? SpreadsheetDiffEngine.FormatCellValue(left) : oldGridValue;
+                    newDetails = right is { Formula: not null } ? SpreadsheetDiffEngine.FormatCellValue(right) : newGridValue;
                 }
                 else
                 {
-                    var node = SpreadsheetDiffEngine.CreateCellNode(pair.OldSheet?.Name ?? sheet, sheet, left, right, kind, options);
+                    oldGridValue = SpreadsheetDiffEngine.FormatGridCellValue(left);
+                    newGridValue = SpreadsheetDiffEngine.FormatGridCellValue(right);
+                    oldDetails = CellDetails(left, flags);
+                    newDetails = CellDetails(right, flags);
+                }
+
+                cells[colIndex] = new CompactTabularCell(
+                    oldGridValue,
+                    newGridValue,
+                    oldDetails,
+                    newDetails,
+                    kind,
+                    referenceAdjustment,
+                    flags);
+
+                // Structural additions have one navigation event. Their values
+                // remain complete in the grid, search and export projection.
+                if (skipColumnNodes[colIndex] || rowIsStructural) continue;
+                var column = columns[colIndex];
+                if (referenceAdjustment)
+                    nodes.Add(StructureNode($"formula-reference:{sheet}:{row.Match.LogicalId}:{column.LogicalId}", sheet,
+                        ExcelStrings.MappingFormulaAdjustmentLabel, DiffKind.Moved, left?.Formula, right?.Formula, row.Match.OldRow, row.Match.NewRow));
+                if (kind == DiffKind.Unchanged && !includeUnchanged) continue;
+                if (!left.HasValue && !right.HasValue) continue;
+                if (kind == DiffKind.Unchanged)
+                {
+                    if (left?.Formula is null && right?.Formula is null)
+                    {
+                        unchangedPacked.Add(DeferredSpreadsheetNodeList.Pack(sheetIndex, rowIndex, colIndex));
+                    }
+                    else
+                    {
+                        nodes.Add(new DiffNode
+                        {
+                            StableId = $"cell:{sheet}:{row.Match.LogicalId}:{column.LogicalId}",
+                            Path = $"{sheet}!{Address(newRow, column.NewColumn) ?? Address(oldRow, column.OldColumn)}",
+                            Kind = kind,
+                            OldValue = left?.DisplayValue,
+                            NewValue = right?.DisplayValue,
+                            OldIndex = row.Match.OldRow,
+                            NewIndex = row.Match.NewRow,
+                            SectionKey = sheet
+                        });
+                    }
+                }
+                else
+                {
+                    var node = SpreadsheetDiffEngine.CreateCellNode(oldSheetName, sheet, left, right, kind, options);
                     var metadata = new Dictionary<string, string>(node.Metadata, StringComparer.Ordinal)
                     {
                         ["column"] = column.LogicalId,
@@ -126,14 +218,15 @@ internal static class LogicalSpreadsheetComparer
                     nodes.Add(node with { Metadata = metadata });
                 }
             }
+
             var rowKind = row.Match.Kind;
-            if (rowKind == DiffKind.Unchanged && cells.Any(cell => cell.Kind != DiffKind.Unchanged))
-                rowKind = cells.Any(cell => cell.Kind == DiffKind.Conflict) ? DiffKind.Conflict : DiffKind.Modified;
-            if (row.Old is not null && row.New is not null && row.Old.Hidden != row.New.Hidden)
+            if (rowKind == DiffKind.Unchanged && rowHasDiff)
+                rowKind = rowHasConflict ? DiffKind.Conflict : DiffKind.Modified;
+            if (oldRow is not null && newRow is not null && oldRow.Hidden != newRow.Hidden)
             {
                 rowKind = DiffKind.Modified;
                 nodes.Add(StructureNode($"row-hidden:{sheet}:{row.Match.LogicalId}", sheet, ExcelStrings.MappingHiddenRowLabel, DiffKind.Modified,
-                    row.Old.Hidden.ToString(), row.New.Hidden.ToString(), row.Match.OldRow, row.Match.NewRow));
+                    oldRow.Hidden.ToString(), newRow.Hidden.ToString(), row.Match.OldRow, row.Match.NewRow));
             }
             rows.Add(new TabularDiffRow
             {
@@ -141,27 +234,34 @@ internal static class LogicalSpreadsheetComparer
                 OldIndex = row.Match.OldRow,
                 NewIndex = row.Match.NewRow,
                 Kind = rowKind,
-                Cells = cells
+                Cells = new CompactTabularCellList(
+                    cells,
+                    columnKeys,
+                    oldColumnLetters,
+                    newColumnLetters,
+                    row.Match.OldRow,
+                    row.Match.NewRow)
             });
         }
+
         if (formulaUnsupported)
             warnings.Add(string.Format(CultureInfo.CurrentCulture, ExcelStrings.MappingUnsupportedFormulaFormat, sheet));
-        return new LogicalSpreadsheetComparison(new TabularDiffSection
+
+        var section = new TabularDiffSection
         {
             Key = sheet,
             Columns = columns.Select(column => column.NewColumn ?? column.OldColumn!).ToArray(),
             Rows = rows,
             ColumnMatches = columns,
-            RowMatches = matches.Select(row => row.Match).ToArray(),
+            RowMatches = rowMatchesArray,
             HeaderRow = mapping.Rule.HeaderRow,
             DataStartRow = mapping.Rule.DataStartRow,
             MappingDescription = mapping.Description,
             FrozenColumns = Math.Clamp(mapping.Rule.FrozenColumns, 0, columns.Length)
-        }, nodes);
+        };
+        var deferredSource = new DeferredSheetNodeSource(sheet, rows, columns, rowMatchesArray);
+        return new LogicalSpreadsheetComparison(section, nodes, deferredSource);
     }
-
-    private static ExcelCell? Cell(ExcelRow? row, string? column) => row is not null && column is not null
-        ? row.Cells.GetValueOrDefault(column) : null;
 
     private static string? Address(ExcelRow? row, string? column) => row is not null && column is not null ? $"{column}{row.RowIndex}" : null;
 
@@ -172,7 +272,7 @@ internal static class LogicalSpreadsheetComparer
         if (kind == DiffKind.Unchanged) return result;
         if (kind == DiffKind.Conflict) result |= SpreadsheetCellChange.Ambiguous;
         if (left?.DisplayValue != right?.DisplayValue) result |= SpreadsheetCellChange.Value;
-        if (left is not null && right is not null && left.DataType != right.DataType) result |= SpreadsheetCellChange.Type;
+        if (left is { } leftVal && right is { } rightVal && leftVal.DataType != rightVal.DataType) result |= SpreadsheetCellChange.Type;
         if (left?.Formula != right?.Formula && !referenceAdjustment) result |= SpreadsheetCellChange.Formula;
         if (left?.Comment != right?.Comment) result |= SpreadsheetCellChange.Comment;
         if (compareFormatting && left?.StyleSignature != right?.StyleSignature) result |= SpreadsheetCellChange.Formatting;
@@ -182,13 +282,13 @@ internal static class LogicalSpreadsheetComparer
     private static string? CellDetails(ExcelCell? cell, SpreadsheetCellChange flags)
     {
         var value = SpreadsheetDiffEngine.FormatCellValue(cell);
-        if (cell is null) return value;
+        if (cell is not { } cellValue) return value;
         if ((flags & SpreadsheetCellChange.Formatting) != 0)
-            value += Environment.NewLine + string.Format(CultureInfo.CurrentCulture, ExcelStrings.MappingFormatDetails, cell.StyleSignature ?? string.Empty);
+            value += Environment.NewLine + string.Format(CultureInfo.CurrentCulture, ExcelStrings.MappingFormatDetails, cellValue.StyleSignature ?? string.Empty);
         if ((flags & SpreadsheetCellChange.Type) != 0)
-            value += Environment.NewLine + string.Format(CultureInfo.CurrentCulture, ExcelStrings.MappingTypeDetails, cell.DataType);
+            value += Environment.NewLine + string.Format(CultureInfo.CurrentCulture, ExcelStrings.MappingTypeDetails, cellValue.DataType);
         if ((flags & SpreadsheetCellChange.Comment) != 0)
-            value += Environment.NewLine + string.Format(CultureInfo.CurrentCulture, ExcelStrings.MappingCommentDetails, cell.Comment ?? string.Empty);
+            value += Environment.NewLine + string.Format(CultureInfo.CurrentCulture, ExcelStrings.MappingCommentDetails, cellValue.Comment ?? string.Empty);
         if ((flags & SpreadsheetCellChange.StructuralReference) != 0)
             value += Environment.NewLine + ExcelStrings.MappingFormulaAdjustmentLabel;
         return value;

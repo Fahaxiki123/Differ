@@ -80,7 +80,7 @@
 
             <DataTemplate x:Key="WordDiffRowTemplate">
                 <Grid MinHeight="42"
-                      ToolTip="{Binding Path}">
+                      ToolTip="{Binding Path, Mode=OneTime}">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="1" />
@@ -91,27 +91,27 @@
                             Grid.Column="0"
                             Padding="18,10,22,10"
                             Background="{DynamicResource PanelBrush}">
-                        <controls:WordParagraphLayout MarkerOffset="{Binding BaseListMarkerInset}" TextOffset="{Binding BaseTextLeftInset}">
+                        <controls:WordParagraphLayout MarkerOffset="{Binding BaseListMarkerInset, Mode=OneTime}" TextOffset="{Binding BaseTextLeftInset, Mode=OneTime}">
                             <TextBlock x:Name="BaseListMarker" TextWrapping="Wrap"
                                        HorizontalAlignment="Left"
                                        VerticalAlignment="Top"
                                        Foreground="{DynamicResource MutedInkBrush}"
-                                       FontFamily="{Binding BaseFontFamily}"
-                                       FontSize="{Binding BaseFontSize}" FontStyle="{Binding BaseFontStyle}" FontWeight="{Binding BaseFontWeight}"
-                                       Text="{Binding BaseListMarker}" />
+                                       FontFamily="{Binding BaseFontFamilyMedia, Mode=OneTime}"
+                                       FontSize="{Binding BaseFontSize, Mode=OneTime}" FontStyle="{Binding BaseFontStyleValue, Mode=OneTime}" FontWeight="{Binding BaseFontWeightValue, Mode=OneTime}"
+                                       Text="{Binding BaseListMarker, Mode=OneTime}" />
                             <controls:WordParagraphHost x:Name="BaseText"
                                                                
-                                                               FirstLineIndent="{Binding BaseParagraphFirstLine}"
+                                                               FirstLineIndent="{Binding BaseParagraphFirstLine, Mode=OneTime}"
                                                                Style="{StaticResource WordInlineTextStyle}"
-                                                               DiffKind="{Binding Kind}"
-                                                               FontFamily="{Binding BaseFontFamily}"
-                                                               FontSize="{Binding BaseFontSize}"
-                                                               FontStyle="{Binding BaseFontStyle}"
-                                                               FontWeight="{Binding BaseFontWeight}"
-                                                               Segments="{Binding OldSegments}"
+                                                               DiffKind="{Binding Kind, Mode=OneTime}"
+                                                               FontFamily="{Binding BaseFontFamilyMedia, Mode=OneTime}"
+                                                               FontSize="{Binding BaseFontSize, Mode=OneTime}"
+                                                               FontStyle="{Binding BaseFontStyleValue, Mode=OneTime}"
+                                                               FontWeight="{Binding BaseFontWeightValue, Mode=OneTime}"
+                                                               Segments="{Binding OldSegments, Mode=OneTime}"
                                                                Side="Base"
-                                                               TextAlignment="{Binding BaseTextAlignment}"
-                                                               ToolTip="{Binding InlineDiagnostic}" />
+                                                               TextAlignment="{Binding BaseTextAlignmentValue, Mode=OneTime}"
+                                                               ToolTip="{Binding InlineDiagnostic, Mode=OneTime}" />
                         </controls:WordParagraphLayout>
                     </Border>
 
@@ -122,34 +122,34 @@
                             Grid.Column="2"
                             Padding="22,10,18,10"
                             Background="{DynamicResource PanelBrush}">
-                        <controls:WordParagraphLayout MarkerOffset="{Binding MineListMarkerInset}" TextOffset="{Binding MineTextLeftInset}">
+                        <controls:WordParagraphLayout MarkerOffset="{Binding MineListMarkerInset, Mode=OneTime}" TextOffset="{Binding MineTextLeftInset, Mode=OneTime}">
                             <TextBlock x:Name="MineListMarker" TextWrapping="Wrap"
                                        HorizontalAlignment="Left"
                                        VerticalAlignment="Top"
                                        Foreground="{DynamicResource MutedInkBrush}"
-                                       FontFamily="{Binding MineFontFamily}"
-                                       FontSize="{Binding MineFontSize}" FontStyle="{Binding MineFontStyle}" FontWeight="{Binding MineFontWeight}"
-                                       Text="{Binding MineListMarker}" />
+                                       FontFamily="{Binding MineFontFamilyMedia, Mode=OneTime}"
+                                       FontSize="{Binding MineFontSize, Mode=OneTime}" FontStyle="{Binding MineFontStyleValue, Mode=OneTime}" FontWeight="{Binding MineFontWeightValue, Mode=OneTime}"
+                                       Text="{Binding MineListMarker, Mode=OneTime}" />
                             <controls:WordParagraphHost x:Name="MineText"
                                                                
-                                                               FirstLineIndent="{Binding MineParagraphFirstLine}"
+                                                               FirstLineIndent="{Binding MineParagraphFirstLine, Mode=OneTime}"
                                                                Style="{StaticResource WordInlineTextStyle}"
-                                                               DiffKind="{Binding Kind}"
-                                                               FontFamily="{Binding MineFontFamily}"
-                                                               FontSize="{Binding MineFontSize}"
-                                                               FontStyle="{Binding MineFontStyle}"
-                                                               FontWeight="{Binding MineFontWeight}"
-                                                               Segments="{Binding NewSegments}"
+                                                               DiffKind="{Binding Kind, Mode=OneTime}"
+                                                               FontFamily="{Binding MineFontFamilyMedia, Mode=OneTime}"
+                                                               FontSize="{Binding MineFontSize, Mode=OneTime}"
+                                                               FontStyle="{Binding MineFontStyleValue, Mode=OneTime}"
+                                                               FontWeight="{Binding MineFontWeightValue, Mode=OneTime}"
+                                                               Segments="{Binding NewSegments, Mode=OneTime}"
                                                                Side="Mine"
-                                                               TextAlignment="{Binding MineTextAlignment}"
-                            ToolTip="{Binding InlineDiagnostic}" />
+                                                               TextAlignment="{Binding MineTextAlignmentValue, Mode=OneTime}"
+                            ToolTip="{Binding InlineDiagnostic, Mode=OneTime}" />
                         </controls:WordParagraphLayout>
                     </Border>
 
                 </Grid>
 
                 <DataTemplate.Triggers>
-                    <DataTrigger Binding="{Binding Kind}"
+                    <DataTrigger Binding="{Binding Kind, Mode=OneTime}"
                                  Value="{x:Static models:DiffKind.Added}">
                         <Setter TargetName="BasePane"
                                 Property="Background"
@@ -158,7 +158,7 @@
                                 Property="Background"
                                 Value="{DynamicResource Diff.WordPane.Mine.Added}" />
                     </DataTrigger>
-                    <DataTrigger Binding="{Binding Kind}"
+                    <DataTrigger Binding="{Binding Kind, Mode=OneTime}"
                                  Value="{x:Static models:DiffKind.Deleted}">
                         <Setter TargetName="BasePane"
                                 Property="Background"
@@ -167,7 +167,7 @@
                                 Property="Background"
                                 Value="{DynamicResource Diff.WordPane.Mine.Deleted}" />
                     </DataTrigger>
-                    <DataTrigger Binding="{Binding Kind}"
+                    <DataTrigger Binding="{Binding Kind, Mode=OneTime}"
                                  Value="{x:Static models:DiffKind.Modified}">
                         <Setter TargetName="BasePane"
                                 Property="Background"
@@ -176,7 +176,7 @@
                                 Property="Background"
                                 Value="{DynamicResource Diff.WordPane.Modified}" />
                     </DataTrigger>
-                    <DataTrigger Binding="{Binding Kind}"
+                    <DataTrigger Binding="{Binding Kind, Mode=OneTime}"
                                  Value="{x:Static models:DiffKind.Moved}">
                         <Setter TargetName="BasePane"
                                 Property="Background"
@@ -185,7 +185,7 @@
                                 Property="Background"
                                 Value="{DynamicResource Diff.WordPane.Moved}" />
                     </DataTrigger>
-                    <DataTrigger Binding="{Binding Kind}"
+                    <DataTrigger Binding="{Binding Kind, Mode=OneTime}"
                                  Value="{x:Static models:DiffKind.Conflict}">
                         <Setter TargetName="BasePane"
                                 Property="Background"
@@ -194,7 +194,7 @@
                                 Property="Background"
                                 Value="{DynamicResource Diff.WordPane.Conflict}" />
                     </DataTrigger>
-                    <DataTrigger Binding="{Binding Kind}"
+                    <DataTrigger Binding="{Binding Kind, Mode=OneTime}"
                                  Value="{x:Static models:DiffKind.Unsupported}">
                         <Setter TargetName="BasePane"
                                 Property="Background"
@@ -203,7 +203,7 @@
                                 Property="Background"
                                 Value="{DynamicResource Diff.WordPane.Unsupported}" />
                     </DataTrigger>
-                    <DataTrigger Binding="{Binding IsHeading}"
+                    <DataTrigger Binding="{Binding IsHeading, Mode=OneTime}"
                                  Value="True">
                         <Setter TargetName="BaseText"
                                 Property="FontSize"
@@ -227,68 +227,6 @@
                 </DataTemplate.Triggers>
             </DataTemplate>
 
-            <DataTemplate x:Key="WordBaseTableCellTemplate">
-                <Border x:Name="Cell"
-                        Padding="10,8"
-                        Background="{DynamicResource PanelBrush}"
-                        BorderBrush="{DynamicResource BorderBrush}"
-                        BorderThickness="0,0,1,1">
-                    <controls:WordInlineDiffTextBlock DiffKind="{Binding Kind}"
-                                                       FontFamily="Microsoft YaHei UI, Segoe UI"
-                                                       FontSize="13"
-                                                       Foreground="{DynamicResource InkBrush}"
-                                                       Segments="{Binding OldSegments}"
-                                                       Side="Base"
-                                                       TextWrapping="Wrap"
-                                                       ToolTip="{Binding OldText}" />
-                </Border>
-                <DataTemplate.Triggers>
-                    <DataTrigger Binding="{Binding Kind}"
-                                 Value="{x:Static models:DiffKind.Deleted}">
-                        <Setter TargetName="Cell"
-                                Property="Background"
-                                Value="{DynamicResource Diff.WordPane.Base.Deleted}" />
-                    </DataTrigger>
-                    <DataTrigger Binding="{Binding Kind}"
-                                 Value="{x:Static models:DiffKind.Modified}">
-                        <Setter TargetName="Cell"
-                                Property="Background"
-                                Value="{DynamicResource Diff.WordPane.Modified}" />
-                    </DataTrigger>
-                </DataTemplate.Triggers>
-            </DataTemplate>
-
-            <DataTemplate x:Key="WordMineTableCellTemplate">
-                <Border x:Name="Cell"
-                        Padding="10,8"
-                        Background="{DynamicResource PanelBrush}"
-                        BorderBrush="{DynamicResource BorderBrush}"
-                        BorderThickness="0,0,1,1">
-                    <controls:WordInlineDiffTextBlock DiffKind="{Binding Kind}"
-                                                       FontFamily="Microsoft YaHei UI, Segoe UI"
-                                                       FontSize="13"
-                                                       Foreground="{DynamicResource InkBrush}"
-                                                       Segments="{Binding NewSegments}"
-                                                       Side="Mine"
-                                                       TextWrapping="Wrap"
-                                                       ToolTip="{Binding NewText}" />
-                </Border>
-                <DataTemplate.Triggers>
-                    <DataTrigger Binding="{Binding Kind}"
-                                 Value="{x:Static models:DiffKind.Added}">
-                        <Setter TargetName="Cell"
-                                Property="Background"
-                                Value="{DynamicResource Diff.WordPane.Mine.Added}" />
-                    </DataTrigger>
-                    <DataTrigger Binding="{Binding Kind}"
-                                 Value="{x:Static models:DiffKind.Modified}">
-                        <Setter TargetName="Cell"
-                                Property="Background"
-                                Value="{DynamicResource Diff.WordPane.Modified}" />
-                    </DataTrigger>
-                </DataTemplate.Triggers>
-            </DataTemplate>
-
             <ContextMenu x:Key="WordRowContextMenu">
                 <MenuItem Click="CopyBaseSide_Click"
                           Header="{x:Static resources:Strings.CopyBaseSide}" />
@@ -303,27 +241,27 @@
             </ContextMenu>
 
             <DataTemplate x:Key="WordGroupBaseParagraph">
-                <controls:WordParagraphLayout MarkerOffset="{Binding BaseListMarkerInset}" TextOffset="{Binding BaseTextLeftInset}" Margin="18,5,22,5">
-                    <TextBlock Text="{Binding BaseListMarker}" HorizontalAlignment="Left" VerticalAlignment="Top"
+                <controls:WordParagraphLayout MarkerOffset="{Binding BaseListMarkerInset, Mode=OneTime}" TextOffset="{Binding BaseTextLeftInset, Mode=OneTime}" Margin="18,5,22,5">
+                    <TextBlock Text="{Binding BaseListMarker, Mode=OneTime}" HorizontalAlignment="Left" VerticalAlignment="Top"
                                Foreground="{DynamicResource MutedInkBrush}"
-                               TextWrapping="Wrap" FontFamily="{Binding BaseFontFamily}" FontSize="{Binding BaseFontSize}" FontStyle="{Binding BaseFontStyle}" FontWeight="{Binding BaseFontWeight}" />
+                               TextWrapping="Wrap" FontFamily="{Binding BaseFontFamilyMedia, Mode=OneTime}" FontSize="{Binding BaseFontSize, Mode=OneTime}" FontStyle="{Binding BaseFontStyleValue, Mode=OneTime}" FontWeight="{Binding BaseFontWeightValue, Mode=OneTime}" />
                     <controls:WordParagraphHost Style="{StaticResource WordInlineTextStyle}"
                         
-                        FirstLineIndent="{Binding BaseParagraphFirstLine}" FontFamily="{Binding BaseFontFamily}"
-                        FontSize="{Binding BaseFontSize}" FontStyle="{Binding BaseFontStyle}" FontWeight="{Binding BaseFontWeight}"
-                        TextAlignment="{Binding BaseTextAlignment}" Segments="{Binding OldSegments}" DiffKind="{Binding Kind}" Side="Base" />
+                        FirstLineIndent="{Binding BaseParagraphFirstLine, Mode=OneTime}" FontFamily="{Binding BaseFontFamilyMedia, Mode=OneTime}"
+                        FontSize="{Binding BaseFontSize, Mode=OneTime}" FontStyle="{Binding BaseFontStyleValue, Mode=OneTime}" FontWeight="{Binding BaseFontWeightValue, Mode=OneTime}"
+                        TextAlignment="{Binding BaseTextAlignmentValue, Mode=OneTime}" Segments="{Binding OldSegments, Mode=OneTime}" DiffKind="{Binding Kind, Mode=OneTime}" Side="Base" />
                 </controls:WordParagraphLayout>
             </DataTemplate>
             <DataTemplate x:Key="WordGroupMineParagraph">
-                <controls:WordParagraphLayout MarkerOffset="{Binding MineListMarkerInset}" TextOffset="{Binding MineTextLeftInset}" Margin="22,5,18,5">
-                    <TextBlock Text="{Binding MineListMarker}" HorizontalAlignment="Left" VerticalAlignment="Top"
+                <controls:WordParagraphLayout MarkerOffset="{Binding MineListMarkerInset, Mode=OneTime}" TextOffset="{Binding MineTextLeftInset, Mode=OneTime}" Margin="22,5,18,5">
+                    <TextBlock Text="{Binding MineListMarker, Mode=OneTime}" HorizontalAlignment="Left" VerticalAlignment="Top"
                                Foreground="{DynamicResource MutedInkBrush}"
-                               TextWrapping="Wrap" FontFamily="{Binding MineFontFamily}" FontSize="{Binding MineFontSize}" FontStyle="{Binding MineFontStyle}" FontWeight="{Binding MineFontWeight}" />
+                               TextWrapping="Wrap" FontFamily="{Binding MineFontFamilyMedia, Mode=OneTime}" FontSize="{Binding MineFontSize, Mode=OneTime}" FontStyle="{Binding MineFontStyleValue, Mode=OneTime}" FontWeight="{Binding MineFontWeightValue, Mode=OneTime}" />
                     <controls:WordParagraphHost Style="{StaticResource WordInlineTextStyle}"
                         
-                        FirstLineIndent="{Binding MineParagraphFirstLine}" FontFamily="{Binding MineFontFamily}"
-                        FontSize="{Binding MineFontSize}" FontStyle="{Binding MineFontStyle}" FontWeight="{Binding MineFontWeight}"
-                        TextAlignment="{Binding MineTextAlignment}" Segments="{Binding NewSegments}" DiffKind="{Binding Kind}" Side="Mine" />
+                        FirstLineIndent="{Binding MineParagraphFirstLine, Mode=OneTime}" FontFamily="{Binding MineFontFamilyMedia, Mode=OneTime}"
+                        FontSize="{Binding MineFontSize, Mode=OneTime}" FontStyle="{Binding MineFontStyleValue, Mode=OneTime}" FontWeight="{Binding MineFontWeightValue, Mode=OneTime}"
+                        TextAlignment="{Binding MineTextAlignmentValue, Mode=OneTime}" Segments="{Binding NewSegments, Mode=OneTime}" DiffKind="{Binding Kind, Mode=OneTime}" Side="Mine" />
                 </controls:WordParagraphLayout>
             </DataTemplate>
 
@@ -368,68 +306,60 @@
                 </Grid>
             </DataTemplate>
 
-            <DataTemplate x:Key="WordDisplayRowTemplate">
-                <Grid>
-                    <Button Command="{Binding ExpandCommand}"
-                            Content="{Binding CollapsedLabel}"
-                            MinHeight="0"
-                            Visibility="{Binding IsCollapsed, Converter={StaticResource BooleanToVisibilityConverter}}"
-                            Height="28" Margin="8,2" Padding="10,0" BorderThickness="0"
-                            HorizontalContentAlignment="Left" FontSize="11"
-                            Background="{DynamicResource GutterBackgroundBrush}"
-                            Foreground="{DynamicResource MutedInkBrush}" />
-                    <ContentControl Content="{Binding Paragraph}"
-                                    HorizontalContentAlignment="Stretch"
-                                    ContentTemplate="{StaticResource WordDiffRowTemplate}"
-                                    Visibility="{Binding IsParagraph,
-                                                         Converter={StaticResource BooleanToVisibilityConverter}}" />
+            <DataTemplate x:Key="WordCollapsedRowTemplate">
+                <Button Command="{Binding ExpandCommand, Mode=OneTime}"
+                        Content="{Binding CollapsedLabel, Mode=OneTime}"
+                        MinHeight="0"
+                        Height="28" Margin="8,2" Padding="10,0" BorderThickness="0"
+                        HorizontalContentAlignment="Left" FontSize="11"
+                        Background="{DynamicResource GutterBackgroundBrush}"
+                        Foreground="{DynamicResource MutedInkBrush}" />
+            </DataTemplate>
 
-                    <ContentControl Content="{Binding Group}" HorizontalContentAlignment="Stretch"
-                                    ContentTemplate="{StaticResource WordChangeGroupTemplate}"
-                                    Visibility="{Binding IsGroup, Converter={StaticResource BooleanToVisibilityConverter}}"/>
+            <DataTemplate x:Key="WordParagraphRowTemplate">
+                <ContentControl Content="{Binding Paragraph, Mode=OneTime}"
+                                HorizontalContentAlignment="Stretch"
+                                ContentTemplate="{StaticResource WordDiffRowTemplate}" />
+            </DataTemplate>
 
-                    <Grid x:Name="TableRow"
-                          MinHeight="46"
-                          Visibility="{Binding IsTable,
-                                               Converter={StaticResource BooleanToVisibilityConverter}}">
-                        <Grid.ColumnDefinitions>
+            <DataTemplate x:Key="WordGroupRowTemplate">
+                <ContentControl Content="{Binding Group, Mode=OneTime}"
+                                HorizontalContentAlignment="Stretch"
+                                ContentTemplate="{StaticResource WordChangeGroupTemplate}" />
+            </DataTemplate>
+
+            <DataTemplate x:Key="WordTableRowTemplate">
+                <Grid x:Name="TableRow" MinHeight="46">
+                    <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="1" />
                         <ColumnDefinition Width="*" />
-                        </Grid.ColumnDefinitions>
+                    </Grid.ColumnDefinitions>
 
-                        <Border Grid.Column="0"
-                                Padding="18,4,22,4"
-                                Background="{DynamicResource PanelBrush}">
-                            <ItemsControl ItemsSource="{Binding BaseCells}"
-                                          ItemTemplate="{StaticResource WordBaseTableCellTemplate}">
-                                <ItemsControl.ItemsPanel>
-                                    <ItemsPanelTemplate>
-                                        <UniformGrid Columns="{Binding TableColumnCount}" />
-                                    </ItemsPanelTemplate>
-                                </ItemsControl.ItemsPanel>
-                            </ItemsControl>
-                        </Border>
+                    <Border Grid.Column="0"
+                            Padding="18,4,22,4"
+                            Background="{DynamicResource PanelBrush}">
+                        <controls:WordTableSidePanel Cells="{Binding BaseCells, Mode=OneTime}"
+                                                     Side="Base" />
+                    </Border>
 
-                        <Border Grid.Column="1"
-                                Background="{DynamicResource PaneSeparatorBrush}" />
+                    <Border Grid.Column="1"
+                            Background="{DynamicResource PaneSeparatorBrush}" />
 
-                        <Border Grid.Column="2"
-                                Padding="22,4,18,4"
-                                Background="{DynamicResource PanelBrush}">
-                            <ItemsControl ItemsSource="{Binding MineCells}"
-                                          ItemTemplate="{StaticResource WordMineTableCellTemplate}">
-                                <ItemsControl.ItemsPanel>
-                                    <ItemsPanelTemplate>
-                                        <UniformGrid Columns="{Binding TableColumnCount}" />
-                                    </ItemsPanelTemplate>
-                                </ItemsControl.ItemsPanel>
-                            </ItemsControl>
-                        </Border>
-
-                    </Grid>
+                    <Border Grid.Column="2"
+                            Padding="22,4,18,4"
+                            Background="{DynamicResource PanelBrush}">
+                        <controls:WordTableSidePanel Cells="{Binding MineCells, Mode=OneTime}"
+                                                     Side="Mine" />
+                    </Border>
                 </Grid>
             </DataTemplate>
+
+            <controls:WordDisplayRowTemplateSelector x:Key="WordDisplayRowTemplateSelector"
+                                                     CollapsedTemplate="{StaticResource WordCollapsedRowTemplate}"
+                                                     ParagraphTemplate="{StaticResource WordParagraphRowTemplate}"
+                                                     GroupTemplate="{StaticResource WordGroupRowTemplate}"
+                                                     TableTemplate="{StaticResource WordTableRowTemplate}" />
         </ResourceDictionary>
     </UserControl.Resources>
 
@@ -438,25 +368,73 @@
             <RowDefinition Height="*" />
             <RowDefinition Height="{StaticResource Ui.PaneHeaderRowHeight}" />
         </Grid.RowDefinitions>
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="*" />
+            <ColumnDefinition Width="Auto" />
+        </Grid.ColumnDefinitions>
 
         <ListBox x:Name="WordRows"
                  Grid.Row="0"
+                 Grid.Column="0"
                  Background="{DynamicResource PanelBrush}"
                  BorderThickness="0"
                  ContextMenu="{StaticResource WordRowContextMenu}"
                  ContextMenuOpening="WordRows_ContextMenuOpening"
                  ItemContainerStyle="{StaticResource WordRowItemStyle}"
-                 ItemTemplate="{StaticResource WordDisplayRowTemplate}"
+                 ItemTemplateSelector="{StaticResource WordDisplayRowTemplateSelector}"
                  ItemsSource="{Binding WordDisplayRows}"
                  PreviewKeyDown="WordRows_PreviewKeyDown"
                  SelectionChanged="WordRows_SelectionChanged"
                  ScrollViewer.CanContentScroll="True"
                  ScrollViewer.HorizontalScrollBarVisibility="Disabled"
-                 ScrollViewer.VerticalScrollBarVisibility="Visible"
+                 ScrollViewer.VerticalScrollBarVisibility="Hidden"
                  VirtualizingPanel.IsVirtualizing="True"
+                 VirtualizingPanel.ScrollUnit="Pixel"
+                 VirtualizingPanel.CacheLength="0"
                  VirtualizingPanel.VirtualizationMode="Recycling" />
 
-        <Grid Grid.Row="1" Margin="0,0,17,0" Background="{DynamicResource PaneHeaderBackgroundBrush}">
+        <controls:ComparisonScrollRail x:Name="VerticalRail"
+                                       Grid.Row="0"
+                                       Grid.Column="1"
+                                       Visibility="Hidden"
+                                       HorizontalAlignment="Right"
+                                       UseLayoutRounding="False"
+                                       AutomationProperties.Name="{x:Static resources:Strings.OverviewLabel}"
+                                       FocusVisualStyle="{StaticResource Dui.KeyboardFocus}"
+                                       ReadingScale="{Binding DataContext.Preferences.ReadingScale, RelativeSource={RelativeSource AncestorType=Window}, FallbackValue=1}" />
+
+        <Popup x:Name="RailPreviewPopup" Placement="Left" PlacementTarget="{Binding ElementName=VerticalRail}"
+               HorizontalOffset="-5" AllowsTransparency="True" StaysOpen="True" IsHitTestVisible="False" Focusable="False">
+            <Grid Width="380" Margin="8">
+                <Border Background="{DynamicResource Diff.Overview.PreviewBrush}" CornerRadius="{StaticResource Ui.PopupCornerRadius}"
+                        Effect="{StaticResource FloatingPanelShadow}" />
+                <Border Background="{DynamicResource Diff.Overview.PreviewBrush}" BorderBrush="{DynamicResource Diff.Overview.PreviewBorderBrush}"
+                        Padding="{StaticResource Ui.PopupPadding}" CornerRadius="{StaticResource Ui.PopupCornerRadius}" BorderThickness="1">
+                    <StackPanel>
+                        <DockPanel Margin="0,0,0,8">
+                            <TextBlock x:Name="RailPreviewKind" DockPanel.Dock="Right" Foreground="{DynamicResource MutedInkBrush}" />
+                            <TextBlock x:Name="RailPreviewAddress" FontWeight="SemiBold" Foreground="{DynamicResource InkBrush}" TextTrimming="CharacterEllipsis" />
+                        </DockPanel>
+                        <Grid>
+                            <Grid.ColumnDefinitions><ColumnDefinition /><ColumnDefinition Width="14" /><ColumnDefinition /></Grid.ColumnDefinitions>
+                            <StackPanel>
+                                <TextBlock Text="{x:Static resources:Strings.OverviewBase}" FontWeight="SemiBold" Foreground="{DynamicResource BaseSideAccentBrush}" />
+                                <TextBlock x:Name="RailBasePreview" Margin="0,3,0,0" TextWrapping="Wrap" TextTrimming="CharacterEllipsis"
+                                           MaxHeight="70" Foreground="{DynamicResource InkBrush}" />
+                            </StackPanel>
+                            <Border Grid.Column="1" Width="1" Background="{DynamicResource Diff.Overview.PreviewBorderBrush}" />
+                            <StackPanel Grid.Column="2">
+                                <TextBlock Text="{x:Static resources:Strings.OverviewMine}" FontWeight="SemiBold" Foreground="{DynamicResource MineSideAccentBrush}" />
+                                <TextBlock x:Name="RailMinePreview" Margin="0,3,0,0" TextWrapping="Wrap" TextTrimming="CharacterEllipsis"
+                                           MaxHeight="70" Foreground="{DynamicResource InkBrush}" />
+                            </StackPanel>
+                        </Grid>
+                    </StackPanel>
+                </Border>
+            </Grid>
+        </Popup>
+
+        <Grid Grid.Row="1" Grid.Column="0" Background="{DynamicResource PaneHeaderBackgroundBrush}">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*" /><ColumnDefinition Width="1" /><ColumnDefinition Width="*" />
             </Grid.ColumnDefinitions>
@@ -500,5 +478,9 @@
             </Border>
             <Border Grid.Column="1" Background="{DynamicResource PaneSeparatorBrush}" />
         </Grid>
+        <Border Grid.Row="1" Grid.Column="1"
+                Background="{DynamicResource PaneHeaderBackgroundBrush}"
+                BorderBrush="{DynamicResource PaneHeaderBorderBrush}"
+                BorderThickness="0,0,0,1" />
     </Grid>
 </UserControl>

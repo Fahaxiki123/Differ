@@ -37,7 +37,10 @@ public static class ComparisonExportService
             writer.Write("</th><th>"); Encode(writer, Strings.ExportOldValue);
             writer.Write("</th><th>"); Encode(writer, Strings.ExportNewValue);
             writer.Write("</th></tr></thead><tbody>");
-            var pending = new Stack<DiffNode>(document.Nodes.Reverse());
+            var sourceNodes = document.Nodes is DeferredSpreadsheetNodeList deferredNodes
+                ? deferredNodes.EagerNodes
+                : document.Nodes;
+            var pending = new Stack<DiffNode>(sourceNodes.Reverse());
             while (pending.TryPop(out var node))
             {
                 token.ThrowIfCancellationRequested();
@@ -61,6 +64,21 @@ public static class ComparisonExportService
                     foreach (var row in section.Rows)
                     {
                         token.ThrowIfCancellationRequested();
+                        if (row.Cells is CompactTabularCellList compact)
+                        {
+                            for (var columnIndex = 0; columnIndex < compact.Count; columnIndex++)
+                            {
+                                var raw = compact.GetRaw(columnIndex);
+                                if (raw.Kind == DiffKind.Unchanged && !raw.IsStructuralReferenceAdjustment) continue;
+                                writer.Write("<tr><td>"); Encode(writer, $"{compact.GetOldAddress(columnIndex) ?? "—"} → {compact.GetNewAddress(columnIndex) ?? "—"}");
+                                writer.Write("</td><td><pre>"); Encode(writer, raw.OldDetails ?? raw.OldValue);
+                                writer.Write("</pre></td><td><pre>"); Encode(writer, raw.NewDetails ?? raw.NewValue);
+                                writer.Write("</pre></td></tr>");
+                            }
+
+                            continue;
+                        }
+
                         foreach (var cell in row.Cells)
                         {
                             if (cell.Kind == DiffKind.Unchanged && !cell.IsStructuralReferenceAdjustment) continue;

@@ -66,9 +66,6 @@ public partial class SpreadsheetWorksheetDiffView
             return;
         }
 
-        _scrollOperation?.Abort();
-        _scrollOperation = null;
-        _pendingVerticalScroll = _pendingHorizontalScroll = false;
         var follower = ReferenceEquals(origin, left) ? right : left;
         var drag = new ThumbDrag(thumb, origin, follower, horizontal);
         _thumbDrag = drag;

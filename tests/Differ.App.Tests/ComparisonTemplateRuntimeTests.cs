@@ -406,7 +406,7 @@ public sealed class ComparisonTemplateRuntimeTests
         };
         essentials.AddRange(modes);
         var whitespaceButton = Assert.Single(FindVisuals<ToggleButton>(toolbar), button => button.Name == "IgnoreWhitespaceButton");
-        Assert.Equal(viewModel.Options.SupportsText, whitespaceButton.IsVisible);
+        Assert.Equal(viewModel.Options.SupportsWhitespace, whitespaceButton.IsVisible);
         if (whitespaceButton.IsVisible)
         {
             essentials.Add(whitespaceButton);
@@ -634,15 +634,7 @@ public sealed class ComparisonTemplateRuntimeTests
         Assert.True(content.ActualWidth > 600);
         Assert.True(content.ActualHeight > 400);
         var overviews = FindVisuals<DiffOverviewView>(window).Where(view => view.IsVisible);
-        if (content is CodeEditorView or SpreadsheetWorksheetDiffView)
-        {
-            Assert.Empty(overviews);
-        }
-        else
-        {
-            var overview = Assert.Single(overviews);
-            AssertPixelRoundedSize(12, overview.ActualWidth, overview, horizontal: true);
-        }
+        Assert.Empty(overviews);
         if (content is CodeEditorView editor)
         {
             PumpUntil(() => editor.IsEditorReady && editor.RenderedVersion == viewModel.EditorSession!.Version, window);
@@ -678,11 +670,12 @@ public sealed class ComparisonTemplateRuntimeTests
             Assert.NotNull(mineHeader.ToolTip);
             return;
         }
-        if (content is WordDiffView)
+        if (content is WordDiffView wordView)
         {
             Assert.True(viewModel.IsWordView);
             Assert.DoesNotContain(FindVisuals<ToggleButton>(content), button => button.Name == "DetailsToggle");
             Assert.Empty(FindVisuals<DataGrid>(content));
+            AssertWordRailFits(window, wordView);
             var rows = Assert.IsType<ListBox>(content.FindName("WordRows"));
             var basePanes = FindVisuals<Border>(rows).Where(pane => pane.Name == "BasePane" && pane.IsVisible).ToArray();
             Assert.NotEmpty(basePanes);
@@ -727,8 +720,45 @@ public sealed class ComparisonTemplateRuntimeTests
         {
             AssertSpreadsheetRailFits(window, worksheet);
         }
+        else if (content is TextDiffView textView)
+        {
+            AssertTextRailFits(window, textView);
+        }
         var toggle = Assert.IsType<ToggleButton>(FindDetailsView(window, content).FindName("DetailsToggle"));
         Assert.Equal(content is SpreadsheetWorksheetDiffView, toggle.IsChecked);
+    }
+
+    private static void AssertWordRailFits(Window window, WordDiffView wordView)
+    {
+        var rail = Assert.IsType<ComparisonScrollRail>(wordView.FindName("VerticalRail"));
+        Assert.True(rail.IsVisible);
+        var railBounds = rail.TransformToAncestor(window).TransformBounds(new Rect(rail.RenderSize));
+        AssertPixelRoundedSize(16, railBounds.Width, rail, horizontal: true);
+        var rows = Assert.IsType<ListBox>(wordView.FindName("WordRows"));
+        Assert.DoesNotContain(FindVisuals<ScrollBar>(rows), bar =>
+            bar.Orientation == Orientation.Vertical && bar.IsVisible);
+        var viewport = FindVisuals<ScrollContentPresenter>(rows).First();
+        var bounds = viewport.TransformToAncestor(window).TransformBounds(new Rect(viewport.RenderSize));
+        AssertPixelRoundedSize(bounds.Top, railBounds.Top, rail);
+        AssertPixelRoundedSize(bounds.Bottom, railBounds.Bottom, rail);
+    }
+
+    private static void AssertTextRailFits(Window window, TextDiffView textView)
+    {
+        var rail = Assert.IsType<ComparisonScrollRail>(textView.FindName("VerticalRail"));
+        Assert.True(rail.IsVisible);
+        var railBounds = rail.TransformToAncestor(window).TransformBounds(new Rect(rail.RenderSize));
+        AssertPixelRoundedSize(16, railBounds.Width, rail, horizontal: true);
+        foreach (var grid in FindVisuals<DataGrid>(textView).Where(grid =>
+                     grid.Name is "BaseTextGrid" or "MineTextGrid"))
+        {
+            Assert.DoesNotContain(FindVisuals<ScrollBar>(grid), bar =>
+                bar.Orientation == Orientation.Vertical && bar.IsVisible);
+            var viewport = FindVisuals<ScrollContentPresenter>(grid).First();
+            var bounds = viewport.TransformToAncestor(window).TransformBounds(new Rect(viewport.RenderSize));
+            AssertPixelRoundedSize(bounds.Top, railBounds.Top, rail);
+            AssertPixelRoundedSize(bounds.Bottom, railBounds.Bottom, rail);
+        }
     }
 
     private static void AssertSpreadsheetRailFits(Window window, SpreadsheetWorksheetDiffView worksheet)
@@ -883,8 +913,8 @@ public sealed class ComparisonTemplateRuntimeTests
         DiffWindow window, Grid root, ComparisonWorkspaceViewModel workspace,
         DiffWindowViewModel viewModel, TextDiffView textView)
     {
-        var overview = Assert.Single(FindVisuals<DiffOverviewView>(root));
-        var originalOverviewWidth = overview.ActualWidth;
+        var rail = Assert.IsType<ComparisonScrollRail>(textView.FindName("VerticalRail"));
+        var originalRailWidth = rail.TransformToAncestor(window).TransformBounds(new Rect(rail.RenderSize)).Width;
         workspace.Preferences.ReadingScale = 1.5;
         FlushLayout(window);
         var body = Assert.Single(FindVisuals<ContentControl>(root), control =>
@@ -892,8 +922,10 @@ public sealed class ComparisonTemplateRuntimeTests
         var scale = Assert.IsType<ScaleTransform>(body.LayoutTransform);
         Assert.Equal(1.5, scale.ScaleX);
         Assert.Equal(1.5, scale.ScaleY);
-        AssertPixelRoundedSize(originalOverviewWidth, overview.ActualWidth, overview, horizontal: true);
-        AssertPixelRoundedSize(12, overview.ActualWidth, overview, horizontal: true);
+        var scaledRailWidth = rail.TransformToAncestor(window).TransformBounds(new Rect(rail.RenderSize)).Width;
+        AssertPixelRoundedSize(originalRailWidth, scaledRailWidth, rail, horizontal: true);
+        AssertPixelRoundedSize(16, scaledRailWidth, rail, horizontal: true);
+        AssertTextRailFits(window, textView);
         AssertToolbarFits(root, viewModel);
 
         var bodyHeight = textView.ActualHeight;

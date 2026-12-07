@@ -323,10 +323,7 @@ public sealed partial class DiffWindowViewModel
                     token.ThrowIfCancellationRequested();
                     for (var column = 0; column < row.BaseCells.Count; column++)
                     {
-                        var before = row.BaseCells[column];
-                        var after = row.MineCells[column];
-                        if (differencesOnly && !before.HasDifference && !after.HasDifference) continue;
-                        if (before.DetailsText.Contains(query, comparison) || after.DetailsText.Contains(query, comparison))
+                        if (row.MatchesSearch(column, query, comparison, differencesOnly))
                             hits.Add(new SearchHit(null, sheet, row, column));
                     }
                 }
@@ -414,6 +411,11 @@ public sealed partial class DiffWindowViewModel
                     ?? new DiffRowViewModel(row.StableId, row.Path, row.Kind, row.OldIndex, row.OldText,
                         row.NewIndex, row.NewText, null, row.Depth)).ToArray()
             };
+            _wordDisplayRows = [];
+        }
+        else if (IsSpreadsheetView)
+        {
+            TextRows = [];
             _wordDisplayRows = [];
         }
         else

@@ -1,4 +1,7 @@
+using System.Collections.Concurrent;
 using System.Globalization;
+using System.Windows;
+using System.Windows.Media;
 using CommunityToolkit.Mvvm.Input;
 using Differ.Core.Algorithms;
 using Differ.Core.Models;
@@ -15,6 +18,12 @@ public sealed record TextDiffRowViewModel(
     IReadOnlyList<InlineDiffSegment> OldSegments,
     IReadOnlyList<InlineDiffSegment> NewSegments)
 {
+    private const string DefaultWordFontFamilyName = "Microsoft YaHei UI, Segoe UI";
+    private static readonly FontFamily DefaultWordFontFamily = new(DefaultWordFontFamilyName);
+    private static readonly ConcurrentDictionary<string, FontFamily> FontFamilyCache = new(StringComparer.Ordinal);
+    private static readonly char[] HeadingSeparators = [' ', '\u3000'];
+    private WordRowStyleCache? _styleCache;
+
     public bool IsCollapsed { get; init; }
 
     public int HiddenCount { get; init; }
@@ -42,22 +51,18 @@ public sealed record TextDiffRowViewModel(
 
     public string KindLabel => DiffRowViewModel.Localize(Kind);
 
-    public string OldLineNumberText => OldIndex?.ToString(
-        System.Globalization.CultureInfo.CurrentCulture) ?? string.Empty;
+    public string OldLineNumberText => SpreadsheetRowViewModel.FormatRowNumber(OldIndex);
 
-    public string NewLineNumberText => NewIndex?.ToString(
-        System.Globalization.CultureInfo.CurrentCulture) ?? string.Empty;
+    public string NewLineNumberText => SpreadsheetRowViewModel.FormatRowNumber(NewIndex);
 
     public string ParagraphMarkerText => (NewIndex ?? OldIndex)?.ToString(
-        System.Globalization.CultureInfo.InvariantCulture) is { } index
+        CultureInfo.InvariantCulture) is { } index
         ? $"P{index}"
         : "P—";
 
     public bool HasDiffMarker => Kind != DiffKind.Unchanged;
 
-    public bool IsHeading => BaseStyleId.StartsWith("Heading", StringComparison.OrdinalIgnoreCase)
-        || MineStyleId.StartsWith("Heading", StringComparison.OrdinalIgnoreCase)
-        || IsHeadingText(OldText) || IsHeadingText(NewText);
+    public bool IsHeading => GetStyleCache().IsHeading;
 
     public bool IsTableCell => !string.IsNullOrWhiteSpace(TableKey);
 
@@ -76,24 +81,24 @@ public sealed record TextDiffRowViewModel(
         TableColumnIndex,
         ParseInt(GetSideValue("word.tableColumnCount"), defaultValue: 1));
 
-    public string BaseListMarker => GetValue("old.word.listMarker") ?? string.Empty;
+    public string BaseListMarker => GetStyleCache().BaseListMarker;
 
-    public string MineListMarker => GetValue("new.word.listMarker") ?? string.Empty;
+    public string MineListMarker => GetStyleCache().MineListMarker;
 
-    public double BaseLeftInset => GetIndent("old");
+    public double BaseLeftInset => GetStyleCache().BaseLeftInset;
 
-    public double MineLeftInset => GetIndent("new");
+    public double MineLeftInset => GetStyleCache().MineLeftInset;
 
-    public double BaseFirstLineInset => GetFirstLineIndent("old");
+    public double BaseFirstLineInset => GetStyleCache().BaseFirstLineInset;
 
-    public double MineFirstLineInset => GetFirstLineIndent("new");
+    public double MineFirstLineInset => GetStyleCache().MineFirstLineInset;
 
-    public double BaseTextLeftInset => BaseLeftInset + (BaseListMarker.Length == 0 ? Math.Min(0, BaseFirstLineInset) : 0);
-    public double MineTextLeftInset => MineLeftInset + (MineListMarker.Length == 0 ? Math.Min(0, MineFirstLineInset) : 0);
-    public double BaseParagraphFirstLine => BaseListMarker.Length == 0 ? BaseFirstLineInset : 0;
-    public double MineParagraphFirstLine => MineListMarker.Length == 0 ? MineFirstLineInset : 0;
-    public double BaseListMarkerInset => Math.Max(0, BaseLeftInset + BaseFirstLineInset);
-    public double MineListMarkerInset => Math.Max(0, MineLeftInset + MineFirstLineInset);
+    public double BaseTextLeftInset => GetStyleCache().BaseTextLeftInset;
+    public double MineTextLeftInset => GetStyleCache().MineTextLeftInset;
+    public double BaseParagraphFirstLine => GetStyleCache().BaseParagraphFirstLine;
+    public double MineParagraphFirstLine => GetStyleCache().MineParagraphFirstLine;
+    public double BaseListMarkerInset => GetStyleCache().BaseListMarkerInset;
+    public double MineListMarkerInset => GetStyleCache().MineListMarkerInset;
 
     public double BaseBeforeSpacing => GetTwips("old.word.beforeTwips");
 
@@ -103,31 +108,116 @@ public sealed record TextDiffRowViewModel(
 
     public double MineAfterSpacing => GetTwips("new.word.afterTwips");
 
-    public double BaseFontSize => GetFontSize("old");
+    public double BaseFontSize => GetStyleCache().BaseFontSize;
 
-    public double MineFontSize => GetFontSize("new");
+    public double MineFontSize => GetStyleCache().MineFontSize;
 
-    public string BaseFontWeight => GetBool("old.word.bold") ? "Bold" : "Normal";
+    public string BaseFontWeight => GetStyleCache().BaseIsBold ? "Bold" : "Normal";
 
-    public string MineFontWeight => GetBool("new.word.bold") ? "Bold" : "Normal";
+    public string MineFontWeight => GetStyleCache().MineIsBold ? "Bold" : "Normal";
 
-    public string BaseFontStyle => GetBool("old.word.italic") ? "Italic" : "Normal";
+    public FontWeight BaseFontWeightValue => GetStyleCache().BaseIsBold ? FontWeights.Bold : FontWeights.Normal;
 
-    public string MineFontStyle => GetBool("new.word.italic") ? "Italic" : "Normal";
+    public FontWeight MineFontWeightValue => GetStyleCache().MineIsBold ? FontWeights.Bold : FontWeights.Normal;
 
-    public string BaseFontFamily => GetValue("old.word.fontFamily")
-        ?? "Microsoft YaHei UI, Segoe UI";
+    public string BaseFontStyle => GetStyleCache().BaseIsItalic ? "Italic" : "Normal";
 
-    public string MineFontFamily => GetValue("new.word.fontFamily")
-        ?? "Microsoft YaHei UI, Segoe UI";
+    public string MineFontStyle => GetStyleCache().MineIsItalic ? "Italic" : "Normal";
 
-    public string BaseTextAlignment => GetValue("old.word.alignment") ?? "Left";
+    public FontStyle BaseFontStyleValue => GetStyleCache().BaseIsItalic ? FontStyles.Italic : FontStyles.Normal;
 
-    public string MineTextAlignment => GetValue("new.word.alignment") ?? "Left";
+    public FontStyle MineFontStyleValue => GetStyleCache().MineIsItalic ? FontStyles.Italic : FontStyles.Normal;
+
+    public string BaseFontFamily => GetStyleCache().BaseFontFamilyName;
+
+    public string MineFontFamily => GetStyleCache().MineFontFamilyName;
+
+    public FontFamily BaseFontFamilyMedia => GetStyleCache().BaseFontFamilyMedia;
+
+    public FontFamily MineFontFamilyMedia => GetStyleCache().MineFontFamilyMedia;
+
+    public string BaseTextAlignment => GetStyleCache().BaseTextAlignmentName;
+
+    public string MineTextAlignment => GetStyleCache().MineTextAlignmentName;
+
+    public TextAlignment BaseTextAlignmentValue => GetStyleCache().BaseTextAlignmentValue;
+
+    public TextAlignment MineTextAlignmentValue => GetStyleCache().MineTextAlignmentValue;
 
     public string BaseStyleId => GetValue("old.word.styleId") ?? string.Empty;
 
     public string MineStyleId => GetValue("new.word.styleId") ?? string.Empty;
+
+    private WordRowStyleCache GetStyleCache()
+    {
+        var cached = _styleCache;
+        if (cached is not null
+            && ReferenceEquals(cached.Metadata, Metadata)
+            && ReferenceEquals(cached.OldText, OldText)
+            && ReferenceEquals(cached.NewText, NewText))
+        {
+            return cached;
+        }
+
+        cached = BuildStyleCache();
+        _styleCache = cached;
+        return cached;
+    }
+
+    private WordRowStyleCache BuildStyleCache()
+    {
+        var baseStyleId = GetValue("old.word.styleId") ?? string.Empty;
+        var mineStyleId = GetValue("new.word.styleId") ?? string.Empty;
+        var isHeading = baseStyleId.StartsWith("Heading", StringComparison.OrdinalIgnoreCase)
+            || mineStyleId.StartsWith("Heading", StringComparison.OrdinalIgnoreCase)
+            || IsHeadingText(OldText)
+            || IsHeadingText(NewText);
+
+        var baseListMarker = GetValue("old.word.listMarker") ?? string.Empty;
+        var mineListMarker = GetValue("new.word.listMarker") ?? string.Empty;
+
+        var baseLeft = ComputeIndent(GetTwips("old.word.leftTwips"), ParseInt(GetValue("old.word.listLevel"), 0));
+        var mineLeft = ComputeIndent(GetTwips("new.word.leftTwips"), ParseInt(GetValue("new.word.listLevel"), 0));
+        var baseFirstLine = ComputeFirstLineIndent(GetTwips("old.word.hangingTwips"), GetTwips("old.word.firstLineTwips"), baseLeft);
+        var mineFirstLine = ComputeFirstLineIndent(GetTwips("new.word.hangingTwips"), GetTwips("new.word.firstLineTwips"), mineLeft);
+
+        var baseFontFamilyName = GetValue("old.word.fontFamily") ?? DefaultWordFontFamilyName;
+        var mineFontFamilyName = GetValue("new.word.fontFamily") ?? DefaultWordFontFamilyName;
+        var baseAlignmentName = GetValue("old.word.alignment") ?? "Left";
+        var mineAlignmentName = GetValue("new.word.alignment") ?? "Left";
+
+        return new WordRowStyleCache(
+            Metadata,
+            OldText,
+            NewText,
+            isHeading,
+            baseListMarker,
+            mineListMarker,
+            baseLeft,
+            mineLeft,
+            baseFirstLine,
+            mineFirstLine,
+            baseLeft + (baseListMarker.Length == 0 ? Math.Min(0, baseFirstLine) : 0),
+            mineLeft + (mineListMarker.Length == 0 ? Math.Min(0, mineFirstLine) : 0),
+            baseListMarker.Length == 0 ? baseFirstLine : 0,
+            mineListMarker.Length == 0 ? mineFirstLine : 0,
+            Math.Max(0, baseLeft + baseFirstLine),
+            Math.Max(0, mineLeft + mineFirstLine),
+            ComputeFontSize(GetValue("old.word.fontSizeHalfPoints")),
+            ComputeFontSize(GetValue("new.word.fontSizeHalfPoints")),
+            GetBool("old.word.bold"),
+            GetBool("new.word.bold"),
+            GetBool("old.word.italic"),
+            GetBool("new.word.italic"),
+            baseFontFamilyName,
+            mineFontFamilyName,
+            ResolveFontFamily(baseFontFamilyName),
+            ResolveFontFamily(mineFontFamilyName),
+            baseAlignmentName,
+            mineAlignmentName,
+            ParseAlignment(baseAlignmentName),
+            ParseAlignment(mineAlignmentName));
+    }
 
     private string? GetSideValue(string key)
     {
@@ -142,19 +232,16 @@ public sealed record TextDiffRowViewModel(
             : null;
     }
 
-    private double GetIndent(string side)
+    private static double ComputeIndent(double left, int level)
     {
-        var left = GetTwips($"{side}.word.leftTwips");
         // Left describes subsequent lines. Hanging is a negative first-line
         // offset, not an additional left margin on the entire paragraph.
-        var level = ParseInt(GetValue($"{side}.word.listLevel"), 0);
         return Math.Clamp(left > 0 ? left : level * 18, 0, 120);
     }
 
-    private double GetFirstLineIndent(string side)
+    private static double ComputeFirstLineIndent(double hanging, double firstLine, double leftIndent)
     {
-        var hanging = GetTwips($"{side}.word.hangingTwips");
-        return Math.Clamp(hanging > 0 ? -hanging : GetTwips($"{side}.word.firstLineTwips"), -GetIndent(side), 96);
+        return Math.Clamp(hanging > 0 ? -hanging : firstLine, -leftIndent, 96);
     }
 
     private double GetTwips(string key)
@@ -162,11 +249,29 @@ public sealed record TextDiffRowViewModel(
         return ParseDouble(GetValue(key)) / 15d;
     }
 
-    private double GetFontSize(string side)
+    private static double ComputeFontSize(string? value)
     {
-        var halfPoints = ParseDouble(GetValue($"{side}.word.fontSizeHalfPoints"));
+        var halfPoints = ParseDouble(value);
         return halfPoints > 0 ? halfPoints * (2d / 3d) : 13.5;
     }
+
+    private static FontFamily ResolveFontFamily(string familyName)
+    {
+        if (string.Equals(familyName, DefaultWordFontFamilyName, StringComparison.Ordinal))
+        {
+            return DefaultWordFontFamily;
+        }
+
+        return FontFamilyCache.GetOrAdd(familyName, static name => new FontFamily(name));
+    }
+
+    private static TextAlignment ParseAlignment(string alignment) => alignment switch
+    {
+        "Center" => TextAlignment.Center,
+        "Right" => TextAlignment.Right,
+        "Justify" => TextAlignment.Justify,
+        _ => TextAlignment.Left
+    };
 
     private bool GetBool(string key)
     {
@@ -197,22 +302,64 @@ public sealed record TextDiffRowViewModel(
 
     private static bool IsHeadingText(string value)
     {
-        var text = value.Trim();
+        var text = value.AsSpan().Trim();
         if (text.Length == 0 || text.Length > 72)
         {
             return false;
         }
 
-        if (text.StartsWith('第')
-            && text.Contains('章', StringComparison.Ordinal))
+        if (text[0] == '第' && text.Contains('章'))
         {
             return true;
         }
 
-        var firstSpace = text.IndexOfAny([' ', '\u3000']);
-        return firstSpace > 0
-            && firstSpace <= 8
-            && char.IsDigit(text[0])
-            && text.Count(character => character == '.') <= 2;
+        var firstSpace = text.IndexOfAny(HeadingSeparators);
+        if (firstSpace <= 0 || firstSpace > 8 || !char.IsDigit(text[0]))
+        {
+            return false;
+        }
+
+        var dotCount = 0;
+        for (var index = 0; index < text.Length; index++)
+        {
+            if (text[index] == '.' && ++dotCount > 2)
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
+
+    private sealed record WordRowStyleCache(
+        IReadOnlyDictionary<string, string> Metadata,
+        string OldText,
+        string NewText,
+        bool IsHeading,
+        string BaseListMarker,
+        string MineListMarker,
+        double BaseLeftInset,
+        double MineLeftInset,
+        double BaseFirstLineInset,
+        double MineFirstLineInset,
+        double BaseTextLeftInset,
+        double MineTextLeftInset,
+        double BaseParagraphFirstLine,
+        double MineParagraphFirstLine,
+        double BaseListMarkerInset,
+        double MineListMarkerInset,
+        double BaseFontSize,
+        double MineFontSize,
+        bool BaseIsBold,
+        bool MineIsBold,
+        bool BaseIsItalic,
+        bool MineIsItalic,
+        string BaseFontFamilyName,
+        string MineFontFamilyName,
+        FontFamily BaseFontFamilyMedia,
+        FontFamily MineFontFamilyMedia,
+        string BaseTextAlignmentName,
+        string MineTextAlignmentName,
+        TextAlignment BaseTextAlignmentValue,
+        TextAlignment MineTextAlignmentValue);
 }
