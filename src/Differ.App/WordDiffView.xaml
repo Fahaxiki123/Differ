@@ -339,8 +339,8 @@
                     <Border Grid.Column="0"
                             Padding="18,4,22,4"
                             Background="{DynamicResource PanelBrush}">
-                        <controls:WordTableSidePanel Cells="{Binding BaseCells, Mode=OneTime}"
-                                                     Side="Base" />
+                        <controls:WordTableSidePanel Side="Base"
+                                                     Cells="{Binding BaseCells, Mode=OneTime}" />
                     </Border>
 
                     <Border Grid.Column="1"
@@ -349,8 +349,8 @@
                     <Border Grid.Column="2"
                             Padding="22,4,18,4"
                             Background="{DynamicResource PanelBrush}">
-                        <controls:WordTableSidePanel Cells="{Binding MineCells, Mode=OneTime}"
-                                                     Side="Mine" />
+                        <controls:WordTableSidePanel Side="Mine"
+                                                     Cells="{Binding MineCells, Mode=OneTime}" />
                     </Border>
                 </Grid>
             </DataTemplate>

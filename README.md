@@ -4,11 +4,15 @@
 
 ## 下载
 
-**[下载 Differ 0.22.0 正式版 · Windows x64](https://github.com/Fahaxiki123/Differ/releases/download/v0.22.0/Differ-0.22.0-win-x64-Setup.exe)**
+**[下载 Differ 0.22.1 正式版 · Windows x64](https://github.com/Fahaxiki123/Differ/releases/download/v0.22.1/Differ-0.22.1-win-x64-Setup.exe)**
 
-[发布说明](https://github.com/Fahaxiki123/Differ/releases/tag/v0.22.0) · [SHA-256 校验文件](https://github.com/Fahaxiki123/Differ/releases/download/v0.22.0/Differ-0.22.0-win-x64-Setup.exe.sha256) · [对应源码](https://github.com/Fahaxiki123/Differ/tree/v0.22.0) · [最新稳定版入口](https://github.com/Fahaxiki123/Differ/releases/latest)
+[发布说明](https://github.com/Fahaxiki123/Differ/releases/tag/v0.22.1) · [SHA-256 校验文件](https://github.com/Fahaxiki123/Differ/releases/download/v0.22.1/Differ-0.22.1-win-x64-Setup.exe.sha256) · [对应源码](https://github.com/Fahaxiki123/Differ/tree/v0.22.1) · [最新稳定版入口](https://github.com/Fahaxiki123/Differ/releases/latest)
 
 安装包内含 .NET 10 和 WebView2 离线运行组件，无需 Office，未数字签名。已有安装会在原目录升级；如果已经绑定 TortoiseSVN，无需再次勾选“设为 TortoiseSVN 差异查看器”。
+
+### 0.22.1 更新（2026-12-21）
+
+修复 Word 表格对比中右栏重复显示左栏旧文字的问题。首次打开、滚动和跳转差异后，左栏显示 BASE，右栏显示当前文件。变化的文字、颜色和悬浮提示与各自的内容一致。新增单元格左侧留空，删除单元格右侧留空。
 
 ### 0.22.0 更新（2026-12-07）
 

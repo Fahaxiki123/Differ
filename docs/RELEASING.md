@@ -1,6 +1,6 @@
 # GitHub 版本下载与发布
 
-当前正式版是 [Differ 0.22.0](https://github.com/Fahaxiki123/Differ/releases/tag/v0.22.0)（2026-12-07）。[Latest](https://github.com/Fahaxiki123/Differ/releases/latest) 指向最新稳定版，安装包、校验文件和源码入口统一维护在 [README](../README.md#下载)。
+当前正式版是 [Differ 0.22.1](https://github.com/Fahaxiki123/Differ/releases/tag/v0.22.1)（2026-12-21）。[Latest](https://github.com/Fahaxiki123/Differ/releases/latest) 指向最新稳定版，安装包、校验文件和源码入口统一维护在 [README](../README.md#下载)。
 
 正式安装包从对应源码提交构建；本地 `artifacts/publish/Differ-win-x64` 只保留一份当前程序。未经用户验收的功能可用 Preview 通道，不设为 Latest。发布不改变仓库可见性或访问权限。下文示例使用本次稳定版的版本号，哈希、提交号及验证记录应使用实际值。
 
@@ -18,7 +18,7 @@ RELEASE-NOTES.txt
 安装器必须从对应源码提交构建；文件自身的 PE 版本为 `<version>.0`。SHA-256 文件只有一行，使用真实安装包哈希和确切文件名，例如：
 
 ```text
-<64位SHA-256>  Differ-0.21.20-win-x64-Setup.exe
+<64位SHA-256>  Differ-0.22.1-win-x64-Setup.exe
 ```
 
 `release-manifest.json` 使用 UTF-8，必需结构如下；`sha256` 为大写，`sourceCommit` 为小写完整 40 位提交号。`validation` 可添加真实检查记录和未验证项，不放私人文件路径、凭据或业务原文。
@@ -26,17 +26,17 @@ RELEASE-NOTES.txt
 ```json
 {
   "repository": "Fahaxiki123/Differ",
-  "tag": "v0.21.20",
-  "version": "0.21.20",
+  "tag": "v0.22.1",
+  "version": "0.22.1",
   "channel": "Stable",
   "sourceCommit": "<实际构建提交的40位SHA>",
   "installer": {
-    "fileName": "Differ-0.21.20-win-x64-Setup.exe",
+    "fileName": "Differ-0.22.1-win-x64-Setup.exe",
     "sha256": "<真实安装包的64位大写SHA-256>",
-    "fileVersion": "0.21.20.0"
+    "fileVersion": "0.22.1.0"
   },
   "rebuilt": false,
-  "createdUtc": "2026-11-19T00:00:00Z",
+  "createdUtc": "2026-12-21T00:00:00Z",
   "validation": {}
 }
 ```
@@ -54,18 +54,18 @@ RELEASE-NOTES.txt
 ```powershell
 $commit = '<实际构建提交的40位SHA>'
 pwsh -NoProfile -File scripts/publish-github-release.ps1 `
-  -Repository Fahaxiki123/Differ -Tag v0.21.20 -Version 0.21.20 `
+  -Repository Fahaxiki123/Differ -Tag v0.22.1 -Version 0.22.1 `
   -ExpectedCommit $commit -Channel Stable `
-  -AssetDirectory E:\Differ-Releases\0.21.20 -ExpectedPrivate:$false -DryRun
+  -AssetDirectory E:\Differ-Releases\0.22.1 -ExpectedPrivate:$false -DryRun
 ```
 
 4. 不带 `-DryRun`、不带 `-Publish` 时，创建草稿并上传、验证四个附件，保留草稿供检查。加上 `-Publish` 才在全部验证成功后发布；可直接用同一命令的 `-Publish` 从头完成“草稿→上传→验证→发布”。Preview 设置 `prerelease=true`、`make_latest=false`；Stable 发布时设置 Latest。
 
 ```powershell
 pwsh -NoProfile -File scripts/publish-github-release.ps1 `
-  -Repository Fahaxiki123/Differ -Tag v0.21.20 -Version 0.21.20 `
+  -Repository Fahaxiki123/Differ -Tag v0.22.1 -Version 0.22.1 `
   -ExpectedCommit $commit -Channel Stable `
-  -AssetDirectory E:\Differ-Releases\0.21.20 -ExpectedPrivate:$false -Publish
+  -AssetDirectory E:\Differ-Releases\0.22.1 -ExpectedPrivate:$false -Publish
 ```
 
 `-NotesFile` 可省略；若提供，必须指向版本包内同一份 `RELEASE-NOTES.txt`。`-ExpectedPrivate` 默认 `true`，实际可见性不同会停止，脚本从不修改可见性；当前公开仓库应在上述命令中显式传入 `-ExpectedPrivate:$false`。`-Publish` 和 `-DryRun` 不能同时使用。

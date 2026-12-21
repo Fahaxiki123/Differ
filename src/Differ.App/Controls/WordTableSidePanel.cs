@@ -22,9 +22,19 @@ internal sealed class WordTableSidePanel : UniformGrid
         nameof(Cells),
         typeof(IReadOnlyList<WordTableCellViewModel>),
         typeof(WordTableSidePanel),
-        new PropertyMetadata(null, OnCellsChanged));
+        new PropertyMetadata(null, OnPresentationChanged));
 
-    public WordDiffSide Side { get; set; } = WordDiffSide.Base;
+    public static readonly DependencyProperty SideProperty = DependencyProperty.Register(
+        nameof(Side),
+        typeof(WordDiffSide),
+        typeof(WordTableSidePanel),
+        new PropertyMetadata(WordDiffSide.Base, OnPresentationChanged));
+
+    public WordDiffSide Side
+    {
+        get => (WordDiffSide)GetValue(SideProperty);
+        set => SetValue(SideProperty, value);
+    }
 
     public IReadOnlyList<WordTableCellViewModel>? Cells
     {
@@ -32,9 +42,11 @@ internal sealed class WordTableSidePanel : UniformGrid
         set => SetValue(CellsProperty, value);
     }
 
-    private static void OnCellsChanged(DependencyObject source, DependencyPropertyChangedEventArgs args)
+    private static void OnPresentationChanged(DependencyObject source, DependencyPropertyChangedEventArgs args)
     {
-        ((WordTableSidePanel)source).ApplyCells(args.NewValue as IReadOnlyList<WordTableCellViewModel>);
+        // A template can bind Cells before setting Side. Refresh on either change.
+        var panel = (WordTableSidePanel)source;
+        panel.ApplyCells(panel.Cells);
     }
 
     private void ApplyCells(IReadOnlyList<WordTableCellViewModel>? cells)
@@ -61,7 +73,7 @@ internal sealed class WordTableSidePanel : UniformGrid
             Children.RemoveAt(Children.Count - 1);
         }
 
-        var isBaseSide = Side == WordDiffSide.Base;
+        var side = Side;
         for (var index = 0; index < count; index++)
         {
             TableCellSlot slot;
@@ -71,11 +83,11 @@ internal sealed class WordTableSidePanel : UniformGrid
             }
             else
             {
-                slot = new TableCellSlot(Side);
+                slot = new TableCellSlot();
                 Children.Add(slot);
             }
 
-            slot.Update(cells![index], isBaseSide);
+            slot.Update(cells![index], side);
         }
     }
 
@@ -85,7 +97,7 @@ internal sealed class WordTableSidePanel : UniformGrid
         private DiffKind _backgroundKind = (DiffKind)(-1);
         private string? _lastToolTip;
 
-        public TableCellSlot(WordDiffSide side)
+        public TableCellSlot()
         {
             Padding = CellPadding;
             BorderThickness = CellBorderThickness;
@@ -95,15 +107,20 @@ internal sealed class WordTableSidePanel : UniformGrid
             {
                 FontFamily = TableFont,
                 FontSize = 13,
-                Side = side,
                 TextWrapping = TextWrapping.Wrap
             };
             _text.SetResourceReference(TextBlock.ForegroundProperty, "InkBrush");
             Child = _text;
         }
 
-        public void Update(WordTableCellViewModel cell, bool isBaseSide)
+        public void Update(WordTableCellViewModel cell, WordDiffSide side)
         {
+            if (_text.Side != side)
+            {
+                _text.Side = side;
+            }
+
+            var isBaseSide = side == WordDiffSide.Base;
             var kind = cell.Kind;
             var backgroundKind = isBaseSide
                 ? kind is DiffKind.Deleted or DiffKind.Modified ? kind : DiffKind.Unchanged
