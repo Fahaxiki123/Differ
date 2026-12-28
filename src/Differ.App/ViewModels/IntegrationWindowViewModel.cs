@@ -54,6 +54,7 @@ public sealed class IntegrationWindowViewModel : ObservableObject
         ExecutablePath = Path.GetFullPath(
             Path.Combine(AppContext.BaseDirectory, "Differ.App.exe"));
         ExternalCommand = TortoiseDiffToolRegistration.BuildCommand(ExecutablePath);
+        PropertyCommand = TortoiseDiffToolRegistration.BuildPropertyCommand(ExecutablePath);
         SupportedTypes = string.Join(
             "  ",
             TortoiseDiffToolRegistration.SupportedExtensions);
@@ -79,8 +80,10 @@ public sealed class IntegrationWindowViewModel : ObservableObject
 
     public string ExternalCommand { get; }
 
+    public string PropertyCommand { get; }
+
     public string TortoiseRegistryValue { get; } =
-        @"HKEY_CURRENT_USER\Software\TortoiseSVN\Diff";
+        @"HKEY_CURRENT_USER\Software\TortoiseSVN  ·  Diff / DiffProps";
 
     public string SupportedTypes { get; }
 
@@ -208,7 +211,7 @@ public sealed class IntegrationWindowViewModel : ObservableObject
         OperationResult = string.Empty;
         try
         {
-            var result = await Task.Run(_integrationService.Restore);
+            var result = await Task.Run(() => _integrationService.Restore(ExecutablePath));
             OperationResult = result.SkippedChangedCount == 0
                 ? string.Format(
                     CultureInfo.CurrentCulture,
@@ -290,12 +293,12 @@ public sealed class IntegrationWindowViewModel : ObservableObject
 
     private bool CanInstallIntegration()
     {
-        return !IsBusy && TortoiseExecutablePath is not null;
+        return !AppRuntimeProfile.IsPreview && !IsBusy && TortoiseExecutablePath is not null;
     }
 
     private bool CanRestoreIntegration()
     {
-        return !IsBusy && _hasBackup;
+        return !AppRuntimeProfile.IsPreview && !IsBusy && _hasBackup;
     }
 
     private void OpenTortoiseSettings()

@@ -4,11 +4,19 @@
 
 ## 下载
 
-**[下载 Differ 0.22.1 正式版 · Windows x64](https://github.com/Fahaxiki123/Differ/releases/download/v0.22.1/Differ-0.22.1-win-x64-Setup.exe)**
+**[下载 Differ 0.23.0 正式版 · Windows x64](https://github.com/Fahaxiki123/Differ/releases/download/v0.23.0/Differ-0.23.0-win-x64-Setup.exe)**
 
-[发布说明](https://github.com/Fahaxiki123/Differ/releases/tag/v0.22.1) · [SHA-256 校验文件](https://github.com/Fahaxiki123/Differ/releases/download/v0.22.1/Differ-0.22.1-win-x64-Setup.exe.sha256) · [对应源码](https://github.com/Fahaxiki123/Differ/tree/v0.22.1) · [最新稳定版入口](https://github.com/Fahaxiki123/Differ/releases/latest)
+[发布说明](https://github.com/Fahaxiki123/Differ/releases/tag/v0.23.0) · [SHA-256 校验文件](https://github.com/Fahaxiki123/Differ/releases/download/v0.23.0/Differ-0.23.0-win-x64-Setup.exe.sha256) · [对应源码](https://github.com/Fahaxiki123/Differ/tree/v0.23.0) · [最新稳定版入口](https://github.com/Fahaxiki123/Differ/releases/latest)
 
-安装包内含 .NET 10 和 WebView2 离线运行组件，无需 Office，未数字签名。已有安装会在原目录升级；如果已经绑定 TortoiseSVN，无需再次勾选“设为 TortoiseSVN 差异查看器”。
+安装包内含 .NET 10 和 WebView2 离线运行组件，无需安装 Office。安装包未做数字签名。
+
+### 0.23.0 更新（2026-12-28）
+
+在 TortoiseSVN 提交窗口双击新增的 Excel 时，文件类型和加锁属性现在可以和表格内容显示在同一个标签中。点击右下角的 **SVN 属性**，就能展开原值和当前值。属性默认收起，不计入正文差异数。没有属性变化时，入口自动隐藏。
+
+**从旧版升级**　安装后打开 Differ，点击一次 **安装到 TortoiseSVN**，同时绑定文件和属性差异查看器。也可以在安装器里勾选 **设为 TortoiseSVN 文件和属性差异查看器**。已经绑定两项的用户无需重复操作。直接升级会保留原设置，不会自动接管属性差异。
+
+只比较属性、比较目录或无法确认对应文件时，Differ 会打开独立的只读窗口。详见[安装与恢复说明](docs/INSTALLATION.md)。
 
 ### 0.22.1 更新（2026-12-21）
 
@@ -89,7 +97,13 @@ Excel 的单元格和结构变化共用差异导航：隐藏列、合并范围�
 
 ## TortoiseSVN 调用协议
 
-推荐的全局差异查看器命令为：
+从 0.23.0 开始，显式绑定时同时备份和设置文件差异及属性差异。旧版用户可在升级后点击“安装到 TortoiseSVN”启用。提交窗口双击文件时，点击底部“SVN 属性”可在原标签查看本次属性变化。没有正文或无法可靠确认归属时，使用独立只读窗口。
+
+属性差异使用单独的 DiffProps 命令。
+
+    "<安装目录>\Differ.App.exe" --base %base --mine %mine --base-name %bname --mine-name %yname --source tortoisesvn-props
+
+全局文件差异使用以下命令。
 
 ```text
 "<安装目录>\Differ.App.exe" --base %base --mine %mine --base-name %bname --mine-name %yname --base-revision %brev --mine-revision %yrev --file-name %fname --source tortoisesvn
@@ -109,7 +123,7 @@ TortoiseSVN“设置 → 差异查看器”主页面确认或手动修改当前�
 
 集成页底部可展开“版本与诊断信息”。运行日志只记录受控的事件信息和异常类型，不保存文件正文、单元格值或完整路径。
 
-集成页提供“安装到 TortoiseSVN”和“恢复原差异工具”。TortoiseSVN 的高级扩展名绑定优先于全局 `Diff`，因此安装前会备份全局路径及全部受支持格式的高级绑定，随后清除这些覆盖，让设置页显示的 Differ 全局路径真正接管代码、文本、Word、Excel 和 CSV。恢复时只写回 Differ 仍持有的全局值及仍为空的高级项；安装后重新配置的工具会被安全保留。
+集成页提供“安装到 TortoiseSVN”和“恢复原差异工具”。TortoiseSVN 的高级扩展名绑定优先于全局 `Diff`，因此绑定前会备份文件及属性差异命令、全部受支持格式的高级绑定，随后清除这些覆盖，让设置页显示的 Differ 全局路径真正接管代码、文本、Word、Excel 和 CSV。恢复时只写回 Differ 仍持有的文件和属性差异命令，以及仍为空的高级项。安装后重新配置的工具会保留。
 
 ## 发布
 

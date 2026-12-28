@@ -228,6 +228,166 @@ public sealed class ComparisonTemplateRuntimeTests
     }
 
     [Theory]
+    [InlineData(AppTheme.Light)]
+    [InlineData(AppTheme.Dark)]
+    public void SvnPropertiesStayReadOnlyAndIndependentOfTheActiveSpreadsheetAndFileTab(AppTheme theme)
+    {
+        ThemeTestSupport.RunSta(() =>
+        {
+            using var dispatcherContext = new DispatcherContextScope();
+            var directory = Directory.CreateTempSubdirectory("Differ.SvnProperties-");
+            try
+            {
+                var basePath = Path.Combine(directory.FullName, "base.xlsx");
+                var path = Path.Combine(directory.FullName, "采购单.xlsx");
+                File.WriteAllBytes(basePath, []);
+                var evidence = Environment.GetEnvironmentVariable("DIFFER_VISUAL_EVIDENCE");
+                var fixture = Environment.GetEnvironmentVariable("DIFFER_SVN_TEST_WORKBOOK");
+                if (!string.IsNullOrEmpty(evidence) && !string.IsNullOrEmpty(fixture))
+                    File.Copy(fixture, path);
+                else
+                    WriteReadingFixture(path, ".xlsx", changed: true);
+                using var preferences = new UserPreferencesService(Path.Combine(directory.FullName, "preferences.json"));
+                preferences.ReadingScale = 1.5;
+                using var scheduler = new ComparisonLoadScheduler();
+                using var workspace = new ComparisonWorkspaceViewModel(new DiffCoordinator([new ExcelDiffAdapter()]), scheduler,
+                    new ExternalDiffSessionStore(Path.Combine(directory.FullName, "sessions")), NullLoggerFactory.Instance, preferences);
+                var resources = LoadApplicationResources();
+                using var themes = ThemeTestSupport.CreateService(resources, new FakeSystemThemeMonitor(theme));
+                themes.InitializeFromSystem();
+                var window = new DiffWindow(workspace, themes)
+                {
+                    Width = 720,
+                    Height = 620,
+                    Left = -20_000,
+                    Top = -20_000,
+                    WindowStartupLocation = WindowStartupLocation.Manual,
+                    ShowActivated = false,
+                    ShowInTaskbar = false
+                };
+                window.Resources.MergedDictionaries.Add(resources);
+                ExternalDiffSession Session() => new()
+                {
+                    SessionId = Guid.NewGuid(),
+                    BaseSnapshotPath = basePath,
+                    MineSnapshotPath = path,
+                    Request = new ExternalDiffRequest
+                    {
+                        BaseFilePath = basePath,
+                        MineFilePath = path,
+                        BaseRevision = "BASE",
+                        MineRevision = "WC",
+                        InvocationSource = "tortoisesvn",
+                        BaseDisplayName = "采购单.xlsx : 工作基础版本",
+                        MineDisplayName = "采购单.xlsx : 工作副本"
+                    }
+                };
+                var tab = workspace.AddSession(Session());
+                try
+                {
+                    window.Show();
+                    PumpUntil(() => !tab.IsBusy && tab.DifferenceCount > 0, window);
+                    var sheet = FindActiveFormatView(window);
+                    var bodyCount = tab.DifferenceCount;
+                    var toggle = Assert.Single(FindVisuals<ToggleButton>(window), button => button.Name == "SvnPropertiesToggle");
+                    Assert.False(toggle.IsVisible);
+                    void Render(string stage)
+                    {
+                        if (string.IsNullOrEmpty(evidence)) return;
+                        var root = Assert.IsType<Grid>(window.Content);
+                        RenderSimulatedDpiEvidence(root, stage, theme, [1.0]);
+                        preferences.ReadingScale = 1.0;
+                        window.Width = 1500;
+                        window.Height = 860;
+                        FlushLayout(window);
+                        RenderSimulatedDpiEvidence(root, stage, theme, [1.0]);
+                        window.Width = 720;
+                        window.Height = 620;
+                        preferences.ReadingScale = 1.5;
+                        FlushLayout(window);
+                    }
+                    Render("svn-no-properties");
+                    var inbox = new SvnPropertyInbox();
+                    var now = DateTimeOffset.UtcNow;
+                    var session = tab.Session with { LauncherProcessId = 1, InvokedUtc = now };
+                    inbox.AcceptProperty(session, new(path, "svn:mime-type", "", "application/octet-stream"), now);
+                    inbox.AcceptProperty(session, new(path, "svn:needs-lock", "", "*"), now);
+                    inbox.AcceptContent(session, tab.TabId, now, tab.SetSvnProperties);
+                    FlushLayout(window);
+                    Assert.True(toggle.IsVisible);
+                    Assert.Equal("SVN 属性 2", AutomationProperties.GetName(toggle));
+                    Assert.False(tab.IsSvnPropertiesExpanded);
+                    Render("svn-collapsed");
+                    var peer = new ToggleButtonAutomationPeer(toggle);
+                    var provider = Assert.IsAssignableFrom<IToggleProvider>(peer.GetPattern(PatternInterface.Toggle));
+                    provider.Toggle();
+                    FlushLayout(window);
+                    var panel = Assert.Single(FindVisuals<SvnPropertiesView>(window), control => control.IsVisible);
+                    Assert.Equal(Strings.BaseSide, panel.BaseHeader.Text);
+                    Assert.Equal(SvnPropertyStrings.Current, panel.MineHeader.Text);
+                    Render("svn-expanded");
+                    Assert.True(sheet.TranslatePoint(new Point(0, sheet.ActualHeight), window).Y
+                        <= panel.TranslatePoint(new Point(), window).Y + 1);
+                    Assert.Contains(FindVisuals<TextBlock>(panel), block => block.Text == "svn:needs-lock" && block.IsVisible);
+                    Assert.Contains(FindVisuals<TextBlock>(panel), block => block.Text == SvnPropertyStrings.MimeType && block.IsVisible);
+                    var values = FindVisuals<TextBox>(panel).Where(box => box.IsVisible).ToArray();
+                    Assert.Equal(2, values.Length);
+                    Assert.All(values, box => Assert.True(box.IsReadOnly));
+                    values[0].Select(12, 5);
+                    Assert.Equal("octet", values[0].SelectedText);
+                    Assert.Equal("*", values[1].Text);
+                    var second = workspace.AddSession(Session());
+                    PumpUntil(() => !second.IsBusy && second.DifferenceCount > 0, window);
+                    Assert.False(second.HasSvnProperties);
+                    Assert.False(panel.IsVisible);
+                    workspace.SelectedTab = tab;
+                    FlushLayout(window);
+                    Assert.True(panel.IsVisible);
+                    Assert.Same(sheet, FindActiveFormatView(window));
+
+                    var longValue = string.Join("\r\n", Enumerable.Repeat(new string('长', 140), 16));
+                    tab.SetSvnProperties([new(path, "svn:ignore", "旧值", longValue), new(path, "svn:needs-lock", "*", "")]);
+                    FlushLayout(window);
+                    Assert.True(tab.IsSvnPropertiesExpanded);
+                    var current = Assert.Single(FindVisuals<TextBox>(panel), box => box.IsVisible && box.Name == "MineValue");
+                    Assert.True(current.ExtentWidth > current.ViewportWidth && current.ExtentHeight > current.ViewportHeight);
+                    current.SelectAll();
+                    Assert.Equal(longValue, current.SelectedText);
+                    Assert.Equal(DiffKind.Modified, tab.SvnProperties[0].Kind);
+                    Assert.Equal(DiffKind.Deleted, tab.SvnProperties[1].Kind);
+
+                    tab.SetSvnProperties([new(path, "custom:binary", "", "", SvnPropertyStrings.PropertyEncodingError)]);
+                    FlushLayout(window);
+                    Assert.True(tab.HasSvnPropertyErrors);
+                    Assert.Contains(FindVisuals<TextBlock>(panel), block => block.IsVisible && block.Text == SvnPropertyStrings.PropertyEncodingError);
+                    tab.SetSvnProperties([new(path, "custom:empty", "", "")]);
+                    FlushLayout(window);
+                    Assert.Equal(SvnPropertyStrings.Empty, Assert.Single(tab.SvnProperties).Status);
+                    Assert.Equal(2, FindVisuals<TextBlock>(panel).Count(block => block.IsVisible && Equals(block.ToolTip, SvnPropertyStrings.EmptyHint)));
+                    Assert.Equal(bodyCount, tab.DifferenceCount);
+                    provider.Toggle();
+                    FlushLayout(window);
+                    Assert.False(tab.IsSvnPropertiesExpanded);
+                    tab.IsSvnPropertiesExpanded = true;
+                    tab.SetSvnProperties([]);
+                    FlushLayout(window);
+                    Assert.False(tab.IsSvnPropertiesExpanded);
+                    Assert.False(toggle.IsVisible);
+                }
+                finally
+                {
+                    window.Close();
+                    PumpUntil(() => !window.IsVisible, window);
+                }
+            }
+            finally
+            {
+                directory.Delete(recursive: true);
+            }
+        });
+    }
+
+    [Theory]
     [InlineData(".xlsx", AppTheme.Light, true)]
     [InlineData(".xlsx", AppTheme.Dark, true)]
     [InlineData(".docx", AppTheme.Light, true)]

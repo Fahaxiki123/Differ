@@ -8,6 +8,12 @@ public interface ITortoiseDiffToolConfigurationStore
 
     void DeleteGlobal();
 
+    string? ReadProperties();
+
+    void WriteProperties(string command);
+
+    void DeleteProperties();
+
     string? Read(string extension);
 
     void Write(string extension, string command);

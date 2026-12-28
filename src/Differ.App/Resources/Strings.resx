@@ -55,7 +55,7 @@
   <data name="IntegrationDescription" xml:space="preserve"><value>这个工具通常不需要提前打开。请在 TortoiseSVN 提交窗口中双击已修改文件，Differ 会自动接收 BASE 和当前文件并弹出差异界面。</value></data>
   <data name="IntegrationSteps" xml:space="preserve"><value>使用方法：右键工作副本 → SVN 提交 → 在变更列表中双击文件 → 查看差异 → 关闭窗口后继续提交。</value></data>
   <data name="ExecutablePathLabel" xml:space="preserve"><value>当前 Differ 程序</value></data>
-  <data name="ExternalCommandLabel" xml:space="preserve"><value>TortoiseSVN 外部差异命令</value></data>
+  <data name="ExternalCommandLabel" xml:space="preserve"><value>文件差异命令</value></data>
   <data name="SupportedTypesLabel" xml:space="preserve"><value>支持格式</value></data>
   <data name="TortoiseFoundFormat" xml:space="preserve"><value>已检测到 TortoiseSVN：{0}</value></data>
   <data name="TortoiseNotFound" xml:space="preserve"><value>未检测到 TortoiseSVN。仍可用两个文件路径手动测试 Differ。</value></data>
@@ -79,13 +79,13 @@
   <data name="InstanceForwardFailed" xml:space="preserve"><value>无法把比较请求发送到已打开的 Differ 窗口。请关闭现有 Differ 后重试。</value></data>
   <data name="FullBaseContent" xml:space="preserve"><value>BASE 完整内容</value></data>
   <data name="FullCurrentContent" xml:space="preserve"><value>当前完整内容</value></data>
-  <data name="GlobalIntegrationRegistered" xml:space="preserve"><value>已注册为 TortoiseSVN 全局文件差异查看器，且受支持格式没有高级覆盖；可在“设置 → 差异查看器”中直接确认。</value></data>
-  <data name="GlobalIntegrationNotRegistered" xml:space="preserve"><value>尚未完整注册为 TortoiseSVN 全局文件差异查看器，或仍有受支持格式的高级覆盖。</value></data>
-  <data name="ExistingGlobalToolBackup" xml:space="preserve"><value>检测到其他全局工具或会优先于全局路径的高级格式绑定。安装 Differ 前会统一备份，之后可一键恢复。</value></data>
-  <data name="InstallGlobalCompleteFormat" xml:space="preserve"><value>全局差异查看器已更新；保留 {0} 项原配置，清理 {1} 个会覆盖全局路径的高级格式绑定。</value></data>
-  <data name="RestoreGlobalCompleteFormat" xml:space="preserve"><value>已恢复 TortoiseSVN 原全局差异查看器配置（{0} 项）。</value></data>
+  <data name="GlobalIntegrationRegistered" xml:space="preserve"><value>文件和属性差异均由 Differ 打开，受支持格式没有其他工具覆盖。</value></data>
+  <data name="GlobalIntegrationNotRegistered" xml:space="preserve"><value>文件或属性差异尚未完整绑定。若从旧版升级，请点击“安装到 TortoiseSVN”启用属性对比。</value></data>
+  <data name="ExistingGlobalToolBackup" xml:space="preserve"><value>检测到其他文件、属性或高级差异工具。绑定前会备份原设置，可随时恢复。</value></data>
+  <data name="InstallGlobalCompleteFormat" xml:space="preserve"><value>已绑定文件和属性差异。备份了 {0} 项原设置，清除了 {1} 个优先使用其他工具的高级绑定。</value></data>
+  <data name="RestoreGlobalCompleteFormat" xml:space="preserve"><value>已恢复 TortoiseSVN 原有差异工具设置（{0} 项）。</value></data>
   <data name="RestoreGlobalSkippedFormat" xml:space="preserve"><value>恢复 {0} 项；检测到 {1} 项后来被手动修改，已安全跳过。</value></data>
-  <data name="TortoiseGlobalDiffPathLabel" xml:space="preserve"><value>TortoiseSVN 全局差异查看器配置位置</value></data>
+  <data name="TortoiseGlobalDiffPathLabel" xml:space="preserve"><value>文件和属性差异查看器的注册表位置</value></data>
   <data name="CopyBaseSide" xml:space="preserve"><value>复制 BASE 侧内容</value></data>
   <data name="CopyMineSide" xml:space="preserve"><value>复制当前侧内容</value></data>
   <data name="CopyBothSides" xml:space="preserve"><value>复制两侧内容（制表符分隔）</value></data>
@@ -232,4 +232,6 @@
   <data name="ComparisonCompleteRegionsFormat" xml:space="preserve"><value>比较完成：{0} 个变更区域</value></data>
   <data name="ComparisonCompleteEventsFormat" xml:space="preserve"><value>比较完成：{0} 个审阅事件</value></data>
   <data name="StrictWordWhitespace" xml:space="preserve"><value>严格比较空白与换行</value></data>
+  <data name="PropertyCommandLabel" xml:space="preserve"><value>属性差异命令</value></data>
+  <data name="PropertyReviewTitle" xml:space="preserve"><value>SVN 属性差异 · 只读 — Differ</value></data>
 </root>

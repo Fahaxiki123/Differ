@@ -220,6 +220,7 @@ public partial class App : Application, IDisposable
             _instanceCoordinator.Dispose();
         }
 
+        _propertyTimer?.Stop();
         _comparisonWorkspace?.Dispose();
         _comparisonMetrics.Dispose();
         _serviceProvider?.Dispose();
@@ -233,7 +234,14 @@ public partial class App : Application, IDisposable
             ?? throw new InvalidOperationException("Application services are unavailable.");
         var sessionStore = provider.GetRequiredService<ExternalDiffSessionStore>();
         var logger = provider.GetRequiredService<ILogger<App>>();
-        var session = await PrepareSessionAsync(sessionStore, request);
+        var (launcher, started) = SvnPropertyInbox.GetInvocation(request);
+        using var preparing = request.InvocationSource == "tortoisesvn"
+            ? SvnPropertyInbox.BeginContent(launcher) : null;
+        var session = (await PrepareSessionAsync(sessionStore, request)) with
+        {
+            LauncherProcessId = launcher,
+            InvokedUtc = started
+        };
         var instanceKey = AppRuntimeProfile.CreateDiffInstanceKey();
         var coordinator = new ExternalDiffInstanceCoordinator(instanceKey);
 
@@ -274,10 +282,10 @@ public partial class App : Application, IDisposable
             }
         }
 
-        StartPrimaryDiffWindow(provider, coordinator, session);
+        await StartPrimaryDiffWindowAsync(provider, coordinator, session);
     }
 
-    private void StartPrimaryDiffWindow(
+    private async Task StartPrimaryDiffWindowAsync(
         ServiceProvider provider,
         ExternalDiffInstanceCoordinator coordinator,
         ExternalDiffSession firstSession)
@@ -295,26 +303,10 @@ public partial class App : Application, IDisposable
                 exception);
         }
 
-        _comparisonWorkspace = new ComparisonWorkspaceViewModel(
-            provider.GetRequiredService<DiffCoordinator>(),
-            provider.GetRequiredService<ComparisonLoadScheduler>(),
-            sessionStore,
-            provider.GetRequiredService<ILoggerFactory>(),
-            provider.GetRequiredService<UserPreferencesService>());
         _instanceCoordinator = coordinator;
         _instanceCoordinator.ListenerError += OnListenerError;
-
-        var window = new DiffWindow(
-            _comparisonWorkspace,
-            provider.GetRequiredService<IThemeService>(),
-            persistWindowLayout: true,
-            updateService: provider.GetRequiredService<IAppUpdateService>());
-        MainWindow = window;
         _instanceCoordinator.StartListening(ReceiveForwardedSessionAsync);
-        _comparisonWorkspace.AddSession(firstSession);
-        ShutdownMode = ShutdownMode.OnLastWindowClose;
-        window.Show();
-        window.Activate();
+        await ReceiveSessionAsync(firstSession, CancellationToken.None);
     }
 
     private Task ReceiveForwardedSessionAsync(
@@ -323,25 +315,10 @@ public partial class App : Application, IDisposable
     {
         cancellationToken.ThrowIfCancellationRequested();
         return Dispatcher.InvokeAsync(
-                () =>
-                {
-                    _comparisonWorkspace?.AddSession(session);
-                    if (MainWindow is not Window window)
-                    {
-                        return;
-                    }
-
-                    if (window.WindowState == WindowState.Minimized)
-                    {
-                        window.WindowState = WindowState.Normal;
-                    }
-
-                    window.Show();
-                    window.Activate();
-                },
+                () => ReceiveSessionAsync(session, cancellationToken),
                 DispatcherPriority.Normal,
                 cancellationToken)
-            .Task;
+            .Task.Unwrap();
     }
 
     private void OnListenerError(object? sender, Exception exception)

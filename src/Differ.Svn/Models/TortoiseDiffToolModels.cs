@@ -10,6 +10,11 @@ public sealed record TortoiseDiffToolBackup
 
     public string? OriginalGlobalCommand { get; init; }
 
+    // Schema 3 records both commands. Null original means absent, "" is a real registry value.
+    public string? InstalledPropertyCommand { get; init; }
+
+    public string? OriginalPropertyCommand { get; init; }
+
     public required IReadOnlyDictionary<string, string?> OriginalValues { get; init; }
 }
 

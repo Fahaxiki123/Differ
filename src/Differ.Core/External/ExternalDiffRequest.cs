@@ -2,6 +2,8 @@ namespace Differ.Core.External;
 
 public sealed record ExternalDiffRequest
 {
+    public const string PropertySource = "tortoisesvn-props";
+
     public const string LocalFileSource = "local-edit";
 
     public required string BaseFilePath { get; init; }

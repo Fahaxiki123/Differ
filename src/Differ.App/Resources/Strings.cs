@@ -140,6 +140,8 @@ public static class Strings
     public static string IntegrationDescription => Get();
     public static string IntegrationSteps => Get();
     public static string ExecutablePathLabel => Get();
+    public static string PropertyCommandLabel => Get();
+    public static string PropertyReviewTitle => Get();
     public static string ExternalCommandLabel => Get();
     public static string SupportedTypesLabel => Get();
     public static string TortoiseFoundFormat => Get();

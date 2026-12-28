@@ -60,13 +60,7 @@ public sealed class IntegrationMaintenanceService(
         TortoiseDiffIntegrationService service,
         string executablePath)
     {
-        var command = TortoiseDiffToolRegistration.BuildCommand(executablePath);
-        var backup = backupStore.Load();
-        if (backup is not null
-            && string.Equals(backup.InstalledCommand, command, StringComparison.Ordinal))
-        {
-            service.Restore();
-        }
+        service.Restore(executablePath);
 
         // Missing backups and backups owned by another installation are never
         // grounds to overwrite settings. Still block removal if this executable
@@ -76,7 +70,8 @@ public sealed class IntegrationMaintenanceService(
 
     private bool IsExecutableReferenced(string executablePath)
     {
-        if (ReferencesExecutable(configurationStore.ReadGlobal(), executablePath))
+        if (ReferencesExecutable(configurationStore.ReadGlobal(), executablePath)
+            || ReferencesExecutable(configurationStore.ReadProperties(), executablePath))
         {
             return true;
         }

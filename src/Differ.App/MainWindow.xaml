@@ -175,6 +175,7 @@
                                  FontFamily="Cascadia Mono, Consolas"
                                  FontSize="11.5"
                                  IsReadOnly="True"
+                                 TextWrapping="Wrap"
                                  Text="{Binding TortoiseRegistryValue, Mode=OneWay}" />
 
                         <TextBlock Margin="0,16,0,0"
@@ -189,6 +190,20 @@
                                  FontSize="11.5"
                                  IsReadOnly="True"
                                  Text="{Binding ExternalCommand, Mode=OneWay}"
+                                 TextWrapping="Wrap" />
+
+                        <TextBlock Margin="0,16,0,0"
+                                   Foreground="{DynamicResource MutedInkBrush}"
+                                   FontSize="11"
+                                   FontWeight="SemiBold"
+                                   Text="{x:Static resources:Strings.PropertyCommandLabel}" />
+                        <TextBox Margin="0,6,0,0"
+                                 MinHeight="50"
+                                 Padding="9"
+                                 FontFamily="Cascadia Mono, Consolas"
+                                 FontSize="11.5"
+                                 IsReadOnly="True"
+                                 Text="{Binding PropertyCommand, Mode=OneWay}"
                                  TextWrapping="Wrap" />
 
                         <TextBlock Margin="0,16,0,0"

@@ -36,7 +36,11 @@ public sealed class JsonTortoiseDiffToolBackupStore : ITortoiseDiffToolBackupSto
         _throwOnInvalidBackup = throwOnInvalidBackup;
     }
 
-    public TortoiseDiffToolBackup? Load()
+    public TortoiseDiffToolBackup? Load() => ReadBackup(_throwOnInvalidBackup);
+
+    public TortoiseDiffToolBackup? LoadForChange() => ReadBackup(throwOnInvalidBackup: true);
+
+    private TortoiseDiffToolBackup? ReadBackup(bool throwOnInvalidBackup)
     {
         try
         {
@@ -48,18 +52,26 @@ public sealed class JsonTortoiseDiffToolBackupStore : ITortoiseDiffToolBackupSto
                     "The TortoiseSVN diff-tool backup file is empty or invalid.");
             if (string.IsNullOrWhiteSpace(backup.InstalledCommand)
                 || backup.OriginalValues is null
-                || backup.SchemaVersion is < 1 or > 2)
+                || backup.SchemaVersion is < 1 or > 3)
             {
                 throw new InvalidDataException("The TortoiseSVN backup is invalid.");
             }
 
-            if (_throwOnInvalidBackup && backup.SchemaVersion >= 2)
+            if (backup.SchemaVersion >= 2)
             {
                 using var document = JsonDocument.Parse(json);
                 if (!document.RootElement.TryGetProperty(
                     nameof(TortoiseDiffToolBackup.OriginalGlobalCommand), out _))
                 {
                     throw new InvalidDataException("The global tool backup is missing.");
+                }
+
+                if (backup.SchemaVersion >= 3
+                    && (string.IsNullOrWhiteSpace(backup.InstalledPropertyCommand)
+                        || !document.RootElement.TryGetProperty(
+                            nameof(TortoiseDiffToolBackup.OriginalPropertyCommand), out _)))
+                {
+                    throw new InvalidDataException("The property tool backup is missing.");
                 }
             }
 
@@ -69,7 +81,7 @@ public sealed class JsonTortoiseDiffToolBackupStore : ITortoiseDiffToolBackupSto
         {
             return null;
         }
-        catch (Exception exception) when (!_throwOnInvalidBackup
+        catch (Exception exception) when (!throwOnInvalidBackup
             && exception is JsonException or InvalidDataException)
         {
             // UI status tolerates corruption. Installer maintenance uses strict

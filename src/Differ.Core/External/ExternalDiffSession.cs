@@ -14,6 +14,11 @@ public sealed record ExternalDiffSession
 
     public string? SessionDirectoryPath { get; init; }
 
+    // Invocation order is captured before snapshot I/O. Pipe delivery can be out of order.
+    public int LauncherProcessId { get; init; }
+
+    public DateTimeOffset InvokedUtc { get; init; }
+
     public long BaseLength { get; init; }
 
     public long MineLength { get; init; }

@@ -23,6 +23,18 @@ public sealed class TortoiseDiffToolRegistrationTests
     }
 
     [Fact]
+    public void PropertyCommandUsesOnlyPropertyViewerPlaceholders()
+    {
+        var command = TortoiseDiffToolRegistration.BuildPropertyCommand(
+            @"E:\Differ Publish\Differ.App.exe");
+
+        Assert.Equal(
+            "\"E:\\Differ Publish\\Differ.App.exe\" --base %base --mine %mine"
+            + " --base-name %bname --mine-name %yname --source tortoisesvn-props",
+            command);
+    }
+
+    [Fact]
     public void SupportedExtensionsContainOnlyImplementedFormats()
     {
         Assert.Contains(".cs", TortoiseDiffToolRegistration.SupportedExtensions);

@@ -193,6 +193,7 @@
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="*" />
                         <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
                     </Grid.RowDefinitions>
 
                     <Border Grid.Row="0"
@@ -293,13 +294,32 @@
                         </Border>
                     </Grid>
 
-                    <Border x:Name="ComparisonStatusBar" Grid.Row="2">
+                    <ContentControl Grid.Row="2" MaxHeight="184" ClipToBounds="True" HorizontalContentAlignment="Stretch"
+                                    Visibility="{Binding IsSvnPropertiesExpanded, Converter={StaticResource BooleanToVisibilityConverter}}">
+                        <ContentControl.Style>
+                            <Style TargetType="ContentControl">
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding IsSvnPropertiesExpanded}" Value="True">
+                                        <Setter Property="Content" Value="{Binding SvnProperties}" />
+                                        <Setter Property="ContentTemplate">
+                                            <Setter.Value>
+                                                <DataTemplate><local:SvnPropertiesView /></DataTemplate>
+                                            </Setter.Value>
+                                        </Setter>
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </ContentControl.Style>
+                    </ContentControl>
+
+                    <Border x:Name="ComparisonStatusBar" Grid.Row="3">
                         <Border.Style>
                             <Style TargetType="Border" BasedOn="{StaticResource Dui.StatusBar}">
                                 <Style.Triggers>
                                     <MultiDataTrigger>
                                         <MultiDataTrigger.Conditions>
                                             <Condition Binding="{Binding HasRoutineSpreadsheetStatus}" Value="True" />
+                                            <Condition Binding="{Binding HasSvnProperties}" Value="False" />
                                             <Condition Binding="{Binding IsBusy}" Value="False" />
                                             <Condition Binding="{Binding HasWarnings}" Value="False" />
                                             <Condition Binding="{Binding HasError}" Value="False" />
@@ -314,6 +334,7 @@
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="Auto" />
                                 <ColumnDefinition Width="Auto" MaxWidth="390" />
+                                <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
                             <DockPanel LastChildFill="True">
                                 <Ellipse DockPanel.Dock="Left" Width="6" Height="6" Margin="0,0,7,0"
@@ -390,6 +411,39 @@
                                     </TextBlock.Style>
                                 </TextBlock>
                             </Border>
+                            <ToggleButton x:Name="SvnPropertiesToggle" Grid.Column="3"
+                                          MinHeight="0" Height="22" Padding="6,0" Margin="8,0,0,0"
+                                          Cursor="Hand" AutomationProperties.Name="{Binding SvnPropertiesSummary}"
+                                          IsChecked="{Binding IsSvnPropertiesExpanded, Mode=TwoWay}"
+                                          Visibility="{Binding HasSvnProperties, Converter={StaticResource BooleanToVisibilityConverter}}">
+                                <ToggleButton.Style>
+                                    <Style TargetType="ToggleButton" BasedOn="{StaticResource Dui.Toggle.Segment}">
+                                        <Setter Property="ToolTip" Value="{x:Static resources:SvnPropertyStrings.Expand}" />
+                                        <Style.Triggers>
+                                            <Trigger Property="IsChecked" Value="True">
+                                                <Setter Property="ToolTip" Value="{x:Static resources:SvnPropertyStrings.Collapse}" />
+                                            </Trigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </ToggleButton.Style>
+                                <StackPanel Orientation="Horizontal">
+                                    <dui:AppIcon Kind="Warning" Size="13" Margin="0,0,4,0" Foreground="{DynamicResource Dui.Status.Error}"
+                                                 Visibility="{Binding HasSvnPropertyErrors, Converter={StaticResource BooleanToVisibilityConverter}}" />
+                                    <TextBlock VerticalAlignment="Center" Text="{Binding SvnPropertiesSummary}" />
+                                    <dui:AppIcon Kind="ChevronDown" Size="12" Margin="4,0,0,0" RenderTransformOrigin="0.5,0.5"
+                                                 Foreground="{DynamicResource Dui.Text.Secondary}">
+                                        <dui:AppIcon.Style>
+                                            <Style TargetType="dui:AppIcon">
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding IsSvnPropertiesExpanded}" Value="False">
+                                                        <Setter Property="RenderTransform"><Setter.Value><RotateTransform Angle="180" /></Setter.Value></Setter>
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </dui:AppIcon.Style>
+                                    </dui:AppIcon>
+                                </StackPanel>
+                            </ToggleButton>
                         </Grid>
                     </Border>
                 </Grid>

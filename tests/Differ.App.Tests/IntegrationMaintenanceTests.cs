@@ -149,6 +149,65 @@ public sealed class IntegrationMaintenanceTests
     }
 
     [Fact]
+    public void LegacyBackupRestoresOnlyTheOriginalViewerEvenWithOlderArguments()
+    {
+        var oldCommand = $"\"{ExecutablePath}\" --base %base --mine %mine";
+        var settings = new MemoryConfiguration { Global = oldCommand, PropertyTool = "Independent" };
+        var backups = new MemoryBackups
+        {
+            Backup = new TortoiseDiffToolBackup
+            {
+                SchemaVersion = 2,
+                CreatedUtc = DateTimeOffset.UtcNow,
+                InstalledCommand = oldCommand,
+                OriginalGlobalCommand = "Original",
+                OriginalValues = new Dictionary<string, string?>()
+            }
+        };
+        var maintenance = CreateService(settings, backups);
+
+        Assert.Equal(0, maintenance.Execute(IntegrationMaintenanceOperation.Restore, ExecutablePath));
+        Assert.Equal("Independent", settings.PropertyTool);
+        Assert.Equal("Original", settings.Global);
+        Assert.Null(backups.Backup);
+    }
+
+    [Fact]
+    public void MissingPropertyBackupOrChangedArgumentsBlockUninstallWhileStillReferenced()
+    {
+        var settings = new MemoryConfiguration { PropertyTool = $"\"{ExecutablePath}\" %base %mine" };
+        var backups = new MemoryBackups();
+        var maintenance = CreateService(settings, backups);
+
+        Assert.Equal(1, maintenance.Execute(IntegrationMaintenanceOperation.Restore, ExecutablePath));
+        settings.PropertyTool = "CustomViewer";
+        Assert.Equal(0, maintenance.Execute(IntegrationMaintenanceOperation.Install, ExecutablePath));
+        settings.PropertyTool = $"\"{ExecutablePath}\" --custom";
+        Assert.Equal(4, maintenance.Execute(IntegrationMaintenanceOperation.Status, ExecutablePath));
+        Assert.Equal(1, maintenance.Execute(IntegrationMaintenanceOperation.Restore, ExecutablePath));
+        Assert.Equal($"\"{ExecutablePath}\" --custom", settings.PropertyTool);
+        Assert.NotNull(backups.Backup);
+    }
+
+    [Fact]
+    public void MismatchedPropertyOwnerCannotRestoreEitherCommand()
+    {
+        var settings = new MemoryConfiguration();
+        var backups = new MemoryBackups();
+        var maintenance = CreateService(settings, backups);
+        Assert.Equal(0, maintenance.Execute(IntegrationMaintenanceOperation.Install, ExecutablePath));
+        backups.Backup = backups.Backup! with
+        {
+            InstalledPropertyCommand = TortoiseDiffToolRegistration.BuildPropertyCommand(OtherExecutablePath)
+        };
+
+        Assert.Equal(1, maintenance.Execute(IntegrationMaintenanceOperation.Restore, ExecutablePath));
+        Assert.Equal(TortoiseDiffToolRegistration.BuildCommand(ExecutablePath), settings.Global);
+        Assert.Equal(TortoiseDiffToolRegistration.BuildPropertyCommand(ExecutablePath), settings.PropertyTool);
+        Assert.NotNull(backups.Backup);
+    }
+
+    [Fact]
     public void MissingBackupAndNoReferenceIsSafeToUninstall()
     {
         var settings = new MemoryConfiguration { Global = "UnrelatedTool" };
@@ -250,6 +309,14 @@ public sealed class IntegrationMaintenanceTests
         private readonly Dictionary<string, string> _extensions = new(StringComparer.OrdinalIgnoreCase);
 
         public string? Global { get; set; }
+
+        public string? PropertyTool { get; set; }
+
+        public string? ReadProperties() => PropertyTool;
+
+        public void WriteProperties(string command) => PropertyTool = command;
+
+        public void DeleteProperties() => PropertyTool = null;
 
         public Exception? WriteError { get; set; }
 

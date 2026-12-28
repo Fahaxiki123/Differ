@@ -8,11 +8,17 @@ public sealed class TortoiseDiffIntegrationService(
     ITortoiseDiffToolBackupStore backupStore)
 {
     private const int GlobalRegistrationSchemaVersion = 2;
+    private const int PropertyRegistrationSchemaVersion = 3;
 
     public TortoiseDiffIntegrationStatus GetStatus(string executablePath)
     {
         var command = TortoiseDiffToolRegistration.BuildCommand(executablePath);
         var currentGlobal = NormalizeValue(configurationStore.ReadGlobal());
+        var currentProperties = NormalizeValue(configurationStore.ReadProperties());
+        var propertiesMatch = string.Equals(
+            currentProperties,
+            TortoiseDiffToolRegistration.BuildPropertyCommand(executablePath),
+            StringComparison.Ordinal);
         var globalMatches = string.Equals(
             currentGlobal,
             command,
@@ -21,36 +27,44 @@ public sealed class TortoiseDiffIntegrationService(
             TortoiseDiffToolRegistration.SupportedExtensions.Count(
                 extension => NormalizeValue(
                     configurationStore.Read(extension)) is not null);
-        var isFullyRegistered = globalMatches
-            && extensionOverrideCount == 0;
-
         return new TortoiseDiffIntegrationStatus(
-            isFullyRegistered ? 1 : 0,
-            SupportedCount: 1,
+            (globalMatches && extensionOverrideCount == 0 ? 1 : 0)
+                + (propertiesMatch ? 1 : 0),
+            SupportedCount: 2,
             ExistingOtherToolCount:
                 (!globalMatches && currentGlobal is not null ? 1 : 0)
+                + (!propertiesMatch && currentProperties is not null ? 1 : 0)
                 + extensionOverrideCount,
-            backupStore.Load() is not null);
+            backupStore.Load() is { } backup && BelongsTo(backup, executablePath));
     }
 
     public TortoiseDiffInstallResult Install(string executablePath)
     {
         var command = TortoiseDiffToolRegistration.BuildCommand(executablePath);
-        var previousBackup = backupStore.Load();
-        var currentGlobal = NormalizeValue(configurationStore.ReadGlobal());
+        var propertyCommand = TortoiseDiffToolRegistration.BuildPropertyCommand(executablePath);
+        var previousBackup = backupStore.LoadForChange();
+        var currentGlobal = configurationStore.ReadGlobal();
+        var currentProperties = configurationStore.ReadProperties();
         var currentExtensions = ReadCurrentExtensionValues();
-        var originalGlobal = GetOriginalGlobalValue(
-            previousBackup,
-            currentGlobal);
+        var originalGlobal = previousBackup is { SchemaVersion: >= GlobalRegistrationSchemaVersion }
+            && string.Equals(currentGlobal, previousBackup.InstalledCommand, StringComparison.Ordinal)
+                ? previousBackup.OriginalGlobalCommand
+                : currentGlobal;
+        var originalProperties = previousBackup is { SchemaVersion: >= PropertyRegistrationSchemaVersion }
+            && string.Equals(currentProperties, previousBackup.InstalledPropertyCommand, StringComparison.Ordinal)
+                ? previousBackup.OriginalPropertyCommand
+                : currentProperties;
         var originalExtensionValues = BuildOriginalExtensionValues(
             previousBackup,
             currentExtensions);
         var backup = new TortoiseDiffToolBackup
         {
-            SchemaVersion = GlobalRegistrationSchemaVersion,
+            SchemaVersion = PropertyRegistrationSchemaVersion,
             CreatedUtc = previousBackup?.CreatedUtc ?? DateTimeOffset.UtcNow,
             InstalledCommand = command,
             OriginalGlobalCommand = originalGlobal,
+            InstalledPropertyCommand = propertyCommand,
+            OriginalPropertyCommand = originalProperties,
             OriginalValues = originalExtensionValues
         };
 
@@ -60,6 +74,10 @@ public sealed class TortoiseDiffIntegrationService(
         var globalChanged = !string.Equals(
             currentGlobal,
             command,
+            StringComparison.Ordinal);
+        var propertiesChanged = !string.Equals(
+            currentProperties,
+            propertyCommand,
             StringComparison.Ordinal);
         try
         {
@@ -79,13 +97,23 @@ public sealed class TortoiseDiffIntegrationService(
             {
                 configurationStore.WriteGlobal(command);
             }
+
+            if (propertiesChanged)
+            {
+                configurationStore.WriteProperties(propertyCommand);
+            }
         }
         catch
         {
             RollBackExtensions(clearedExtensions, currentExtensions);
-            if (globalChanged)
+            if (globalChanged && string.Equals(configurationStore.ReadGlobal(), command, StringComparison.Ordinal))
             {
                 RestoreGlobalValue(currentGlobal);
+            }
+
+            if (propertiesChanged && string.Equals(configurationStore.ReadProperties(), propertyCommand, StringComparison.Ordinal))
+            {
+                RestorePropertyValue(currentProperties);
             }
 
             RestorePreviousBackup(previousBackup);
@@ -93,36 +121,82 @@ public sealed class TortoiseDiffIntegrationService(
         }
 
         return new TortoiseDiffInstallResult(
-            WrittenCount: globalChanged ? 1 : 0,
+            WrittenCount: (globalChanged ? 1 : 0) + (propertiesChanged ? 1 : 0),
             BackedUpExistingCount: CountNonEmptyOriginalValues(
                 originalGlobal,
+                originalProperties,
                 originalExtensionValues),
             command,
             ClearedExtensionOverrideCount: clearedExtensions.Count);
     }
 
-    public TortoiseDiffRestoreResult Restore()
+    public TortoiseDiffRestoreResult Restore(string? ownerExecutablePath = null)
     {
-        var backup = backupStore.Load();
-        if (backup is null)
+        var backup = backupStore.LoadForChange();
+        if (backup is null || (ownerExecutablePath is not null && !BelongsTo(backup, ownerExecutablePath)))
         {
             return new TortoiseDiffRestoreResult(0, 0, BackupRemoved: false);
         }
 
-        return backup.SchemaVersion >= GlobalRegistrationSchemaVersion
-            ? RestoreGlobalRegistration(backup)
-            : RestoreLegacyExtensionRegistration(backup);
+        var undo = new Stack<Action>();
+        try
+        {
+            return backup.SchemaVersion >= GlobalRegistrationSchemaVersion
+                ? RestoreGlobalRegistration(backup, undo)
+                : RestoreLegacyExtensionRegistration(backup, undo);
+        }
+        catch
+        {
+            while (undo.TryPop(out var rollback))
+            {
+                rollback();
+            }
+
+            throw;
+        }
+    }
+
+    private static bool BelongsTo(TortoiseDiffToolBackup backup, string executablePath)
+    {
+        if (backup.SchemaVersion < PropertyRegistrationSchemaVersion)
+        {
+            // Older releases used different arguments. Restore still requires an
+            // exact match with the recorded command for the individual binding.
+            return backup.InstalledCommand.StartsWith(
+                $"\"{Path.GetFullPath(executablePath)}\" ", StringComparison.OrdinalIgnoreCase);
+        }
+
+        return string.Equals(backup.InstalledCommand,
+            TortoiseDiffToolRegistration.BuildCommand(executablePath), StringComparison.Ordinal)
+            && string.Equals(backup.InstalledPropertyCommand,
+                TortoiseDiffToolRegistration.BuildPropertyCommand(executablePath), StringComparison.Ordinal);
     }
 
     private TortoiseDiffRestoreResult RestoreGlobalRegistration(
-        TortoiseDiffToolBackup backup)
+        TortoiseDiffToolBackup backup,
+        Stack<Action> undo)
     {
         var restoredCount = 0;
         var skippedChangedCount = 0;
-        RestoreGlobalRegistrationValue(
-            backup,
+        RestoreRegisteredViewer(
+            configurationStore.ReadGlobal(),
+            backup.InstalledCommand,
+            backup.OriginalGlobalCommand,
+            RestoreGlobalValue,
+            undo,
             ref restoredCount,
             ref skippedChangedCount);
+        if (backup.SchemaVersion >= PropertyRegistrationSchemaVersion)
+        {
+            RestoreRegisteredViewer(
+                configurationStore.ReadProperties(),
+                backup.InstalledPropertyCommand!,
+                backup.OriginalPropertyCommand,
+                RestorePropertyValue,
+                undo,
+                ref restoredCount,
+                ref skippedChangedCount);
+        }
 
         foreach (var extension in TortoiseDiffToolRegistration
             .SupportedExtensions)
@@ -137,21 +211,12 @@ public sealed class TortoiseDiffIntegrationService(
             var current = NormalizeValue(configurationStore.Read(extension));
             var original = NormalizeValue(savedOriginal);
 
-            if (string.Equals(
-                current,
-                backup.InstalledCommand,
-                StringComparison.Ordinal))
-            {
-                RestoreExtensionValue(extension, original);
-                restoredCount++;
-                continue;
-            }
-
             if (current is null)
             {
                 if (original is not null)
                 {
                     RestoreExtensionValue(extension, original);
+                    undo.Push(() => RestoreExtensionValue(extension, current));
                     restoredCount++;
                 }
 
@@ -170,20 +235,19 @@ public sealed class TortoiseDiffIntegrationService(
         return CompleteRestore(restoredCount, skippedChangedCount);
     }
 
-    private void RestoreGlobalRegistrationValue(
-        TortoiseDiffToolBackup backup,
+    private static void RestoreRegisteredViewer(
+        string? current,
+        string installed,
+        string? original,
+        Action<string?> restore,
+        Stack<Action> undo,
         ref int restoredCount,
         ref int skippedChangedCount)
     {
-        var current = NormalizeValue(configurationStore.ReadGlobal());
-        var original = NormalizeValue(backup.OriginalGlobalCommand);
-
-        if (string.Equals(
-            current,
-            backup.InstalledCommand,
-            StringComparison.Ordinal))
+        if (string.Equals(current, installed, StringComparison.Ordinal))
         {
-            RestoreGlobalValue(original);
+            restore(original);
+            undo.Push(() => restore(current));
             restoredCount++;
             return;
         }
@@ -198,7 +262,8 @@ public sealed class TortoiseDiffIntegrationService(
     }
 
     private TortoiseDiffRestoreResult RestoreLegacyExtensionRegistration(
-        TortoiseDiffToolBackup backup)
+        TortoiseDiffToolBackup backup,
+        Stack<Action> undo)
     {
         var restoredCount = 0;
         var skippedChangedCount = 0;
@@ -223,6 +288,7 @@ public sealed class TortoiseDiffIntegrationService(
             }
 
             RestoreExtensionValue(pair.Key, original);
+            undo.Push(() => RestoreExtensionValue(pair.Key, current));
             restoredCount++;
         }
 
@@ -243,23 +309,6 @@ public sealed class TortoiseDiffIntegrationService(
             restoredCount,
             skippedChangedCount,
             backupRemoved);
-    }
-
-    private static string? GetOriginalGlobalValue(
-        TortoiseDiffToolBackup? previousBackup,
-        string? currentGlobal)
-    {
-        if (previousBackup is
-            { SchemaVersion: >= GlobalRegistrationSchemaVersion }
-            && string.Equals(
-                currentGlobal,
-                previousBackup.InstalledCommand,
-                StringComparison.Ordinal))
-        {
-            return NormalizeValue(previousBackup.OriginalGlobalCommand);
-        }
-
-        return currentGlobal;
     }
 
     private static Dictionary<string, string?> BuildOriginalExtensionValues(
@@ -311,7 +360,10 @@ public sealed class TortoiseDiffIntegrationService(
     {
         foreach (var extension in clearedExtensions.Reverse())
         {
-            RestoreExtensionValue(extension, currentExtensions[extension]);
+            if (NormalizeValue(configurationStore.Read(extension)) is null)
+            {
+                RestoreExtensionValue(extension, currentExtensions[extension]);
+            }
         }
     }
 
@@ -339,6 +391,18 @@ public sealed class TortoiseDiffIntegrationService(
         }
     }
 
+    private void RestorePropertyValue(string? value)
+    {
+        if (value is null)
+        {
+            configurationStore.DeleteProperties();
+        }
+        else
+        {
+            configurationStore.WriteProperties(value);
+        }
+    }
+
     private void RestoreExtensionValue(string extension, string? value)
     {
         if (value is null)
@@ -353,9 +417,11 @@ public sealed class TortoiseDiffIntegrationService(
 
     private static int CountNonEmptyOriginalValues(
         string? originalGlobal,
+        string? originalProperties,
         IReadOnlyDictionary<string, string?> originalExtensionValues)
     {
-        return (originalGlobal is null ? 0 : 1)
+        return (string.IsNullOrWhiteSpace(originalGlobal) ? 0 : 1)
+            + (string.IsNullOrWhiteSpace(originalProperties) ? 0 : 1)
             + originalExtensionValues.Values.Count(value => value is not null);
     }
 

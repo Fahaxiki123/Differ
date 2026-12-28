@@ -1244,6 +1244,12 @@ public partial class DiffWindow : Window
             return true;
         }
 
+        if (active?.IsSvnPropertiesExpanded == true)
+        {
+            active.IsSvnPropertiesExpanded = false;
+            return true;
+        }
+
         return false;
     }
 

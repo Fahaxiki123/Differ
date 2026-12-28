@@ -1,10 +1,18 @@
 # 当前项目状态
 
-更新日期：2026-12-21。下方历史记录保留各自版本及当时的验证范围。
+更新日期：2026-12-28。下方历史记录保留各自版本及当时的验证范围。
 
-## 从哪里继续
+## Differ 0.23.0（2026-12-28）
 
-- 当前正式版 **0.22.1** 是 GitHub [Latest](https://github.com/Fahaxiki123/Differ/releases/latest)。[Windows x64 安装包](https://github.com/Fahaxiki123/Differ/releases/download/v0.22.1/Differ-0.22.1-win-x64-Setup.exe) · [SHA-256](https://github.com/Fahaxiki123/Differ/releases/download/v0.22.1/Differ-0.22.1-win-x64-Setup.exe.sha256) · [版本说明](https://github.com/Fahaxiki123/Differ/releases/tag/v0.22.1) · [对应源码](https://github.com/Fahaxiki123/Differ/tree/v0.22.1)。
+[Windows x64 安装包](https://github.com/Fahaxiki123/Differ/releases/download/v0.23.0/Differ-0.23.0-win-x64-Setup.exe) · [校验值](https://github.com/Fahaxiki123/Differ/releases/download/v0.23.0/Differ-0.23.0-win-x64-Setup.exe.sha256) · [版本说明](https://github.com/Fahaxiki123/Differ/releases/tag/v0.23.0) · [源码标签](https://github.com/Fahaxiki123/Differ/tree/v0.23.0)
+
+- SVN 文件和属性差异共用一个文件标签。点击右下角的“SVN 属性”查看两侧值。没有正文或无法核实归属时提供独立只读查看。升级后需要显式绑定属性差异，见[安装与恢复说明](INSTALLATION.md)和开发规范第 9.8 节。
+- 原位升级验证覆盖配置备份从第 2 版迁移到第 3 版，保留现有合并工具。使用 TortoiseSVN 1.14.9 的 diff 命令比较未提交的新增 Excel 样例，两条属性与 27 处正文差异在同一个文件标签内显示，未启动 TortoiseMerge。
+- [运行验证记录](SVN-PROPERTIES-0.23.0.md)列出了合成测试数据、图像和日志的本地归档位置以及验证范围。上次运行中有 WebView2 换色及编辑器视图保持测试间歇失败，独立复测通过。完整发布验证见版本说明。
+
+## 0.22.1 发布记录
+
+- **0.22.1** 于 2026-12-21 发布。[Windows x64 安装包](https://github.com/Fahaxiki123/Differ/releases/download/v0.22.1/Differ-0.22.1-win-x64-Setup.exe) · [SHA-256](https://github.com/Fahaxiki123/Differ/releases/download/v0.22.1/Differ-0.22.1-win-x64-Setup.exe.sha256) · [版本说明](https://github.com/Fahaxiki123/Differ/releases/tag/v0.22.1) · [对应源码](https://github.com/Fahaxiki123/Differ/tree/v0.22.1)。
 - 默认分支 `main` 与开发分支 `codex/ui-system-phase1` 同步包含 0.22.1 全部改动；复现发布包请检出 `v0.22.1`。
 - 0.22.1 修复 Word 表格右栏误用 BASE 内容的问题。首次加载和复用时，文字、高亮、背景与提示按左右栏分别刷新。新增 6 条回归测试，覆盖浅深主题、增删空位、侧别切换和行复用。
 - 历史稳定版 0.22.0（2026-12-07）记录：大 Word / 大 Excel 解析与上下拖动性能优化、Word 语义空白/标题兼容去噪、Excel 空白残留单元格与空白列误报修复、全部双栏视图统一 16 DIP 差异导航轨、`WindowChrome` 最大化四边溢出修复，以及基于公开 GitHub Releases（含 SHA-256 校验与 NSIS 原生 `/WAITPID` & `/RELAUNCH` 原地静默升级）的软件内检查更新能力。工作区 Release 非 WebView2 全量测试 703/703 通过、0 失败；10 组依赖 WebView2 宿主环境的测试类未在自动化沙箱内运行。

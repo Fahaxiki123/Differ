@@ -181,10 +181,10 @@ Function OptionsPageCreate
   ${NSD_CreateCheckbox} 0 32u 100% 14u "创建桌面快捷方式"
   Pop $DesktopCheckbox
   ${NSD_SetState} $DesktopCheckbox $DesktopShortcut
-  ${NSD_CreateCheckbox} 0 58u 100% 14u "设为 TortoiseSVN 差异查看器（当前用户）"
+  ${NSD_CreateCheckbox} 0 58u 100% 14u "设为 TortoiseSVN 文件和属性差异查看器（当前用户）"
   Pop $IntegrationCheckbox
   ${NSD_SetState} $IntegrationCheckbox $BindIntegration
-  ${NSD_CreateLabel} 12u 78u 94% 56u "勾选后会备份当前全局差异工具及受支持扩展名配置，再绑定 Differ。未勾选不会修改 SVN 设置。$\r$\n$\r$\n如尚未安装 TortoiseSVN，可稍后从 Differ 集成设置绑定。"
+  ${NSD_CreateLabel} 12u 78u 94% 56u "勾选后会备份文件、属性和受支持扩展名的差异工具设置，再绑定 Differ。未勾选不会修改 SVN 设置。$\r$\n$\r$\n如尚未安装 TortoiseSVN，可稍后从 Differ 集成设置绑定。"
   Pop $0
   nsDialogs::Show
 FunctionEnd
@@ -316,7 +316,7 @@ Section "Differ" MainSection
       StrCpy $0 1
     ${EndIf}
     ${If} $0 == 0
-      StrCpy $FinishSummary "Differ 已安装并设为当前用户的 TortoiseSVN 差异查看器。原工具配置已备份。$\r$\n$\r$\n可在 TortoiseSVN 提交窗口双击文件进行比较。"
+      StrCpy $FinishSummary "Differ 已安装并设为当前用户的 TortoiseSVN 文件和属性差异查看器。原工具配置已备份。$\r$\n$\r$\n可在 TortoiseSVN 提交窗口双击文件进行比较。"
     ${ElseIf} $0 == 2
       StrCpy $InstallResult 2
       StrCpy $FinishSummary "Differ 已安装，但没有检测到 TortoiseSVN，因此尚未绑定。$\r$\n$\r$\n安装 TortoiseSVN 后，请打开 Differ 集成设置完成绑定。"

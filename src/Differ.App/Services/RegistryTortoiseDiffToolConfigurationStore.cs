@@ -12,38 +12,49 @@ public sealed class RegistryTortoiseDiffToolConfigurationStore :
     private const string DiffToolsRegistryPath =
         $@"{RegistryPath}\DiffTools";
     private const string GlobalDiffValueName = "Diff";
+    private const string PropertyDiffValueName = "DiffProps";
 
-    public string? ReadGlobal()
+    public string? ReadGlobal() => ReadViewer(GlobalDiffValueName);
+    public void WriteGlobal(string command) => WriteViewer(GlobalDiffValueName, command);
+    public void DeleteGlobal() => DeleteViewer(GlobalDiffValueName);
+
+    public string? ReadProperties() => ReadViewer(PropertyDiffValueName);
+    public void WriteProperties(string command) => WriteViewer(PropertyDiffValueName, command);
+    public void DeleteProperties() => DeleteViewer(PropertyDiffValueName);
+
+    private static string? ReadViewer(string name)
     {
         using var key = Registry.CurrentUser.OpenSubKey(
             RegistryPath,
             writable: false);
-        return key?.GetValue(GlobalDiffValueName) as string;
+        var value = key?.GetValue(name, null, RegistryValueOptions.DoNotExpandEnvironmentNames);
+        if (value is null) return null;
+        if (value is not string command || key!.GetValueKind(name) != RegistryValueKind.String)
+        {
+            throw new InvalidOperationException($"Unsupported registry value type for {name}.");
+        }
+
+        return command;
     }
 
-    public void WriteGlobal(string command)
+    private static void WriteViewer(string name, string command)
     {
         AppRuntimeProfile.EnsureIntegrationWritable();
-        ArgumentException.ThrowIfNullOrWhiteSpace(command);
+        ArgumentNullException.ThrowIfNull(command);
 
         using var key = Registry.CurrentUser.CreateSubKey(
             RegistryPath,
             writable: true);
-        key.SetValue(
-            GlobalDiffValueName,
-            command,
-            RegistryValueKind.String);
+        key.SetValue(name, command, RegistryValueKind.String);
     }
 
-    public void DeleteGlobal()
+    private static void DeleteViewer(string name)
     {
         AppRuntimeProfile.EnsureIntegrationWritable();
         using var key = Registry.CurrentUser.OpenSubKey(
             RegistryPath,
             writable: true);
-        key?.DeleteValue(
-            GlobalDiffValueName,
-            throwOnMissingValue: false);
+        key?.DeleteValue(name, throwOnMissingValue: false);
     }
 
     public string? Read(string extension)

@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
+  <resheader name="version"><value>2.0</value></resheader>
+  <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms</value></resheader>
+  <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms</value></resheader>
+  <data name="PropertyReadError" xml:space="preserve"><value>无法读取属性快照。请重新发起比较。</value></data>
+  <data name="PropertyTooLarge" xml:space="preserve"><value>属性值超出大小限制，无法完整显示。</value></data>
+  <data name="PropertyEncodingError" xml:space="preserve"><value>属性值含非 UTF-8 文本或二进制内容，无法准确显示。</value></data>
+  <data name="UnknownProperty" xml:space="preserve"><value>未知属性</value></data>
+  <data name="CountFormat" xml:space="preserve"><value>SVN 属性 {0}</value></data>
+  <data name="Expand" xml:space="preserve"><value>展开 SVN 属性差异</value></data>
+  <data name="Collapse" xml:space="preserve"><value>收起 SVN 属性差异</value></data>
+  <data name="Property" xml:space="preserve"><value>属性</value></data>
+  <data name="Current" xml:space="preserve"><value>当前</value></data>
+  <data name="OriginalValue" xml:space="preserve"><value>原值</value></data>
+  <data name="NewValue" xml:space="preserve"><value>新值</value></data>
+  <data name="Empty" xml:space="preserve"><value>无值</value></data>
+  <data name="EmptyHint" xml:space="preserve"><value>SVN 传入的是空内容，无法区分属性不存在和属性值为空。</value></data>
+  <data name="Added" xml:space="preserve"><value>新增或填值</value></data>
+  <data name="Deleted" xml:space="preserve"><value>删除或清空</value></data>
+  <data name="ReadFailed" xml:space="preserve"><value>读取失败</value></data>
+  <data name="MimeType" xml:space="preserve"><value>文件类型</value></data>
+  <data name="NeedsLock" xml:space="preserve"><value>编辑前需加锁</value></data>
+  <data name="Executable" xml:space="preserve"><value>可执行标记</value></data>
+  <data name="EolStyle" xml:space="preserve"><value>换行符</value></data>
+  <data name="Keywords" xml:space="preserve"><value>关键字展开</value></data>
+  <data name="Ignore" xml:space="preserve"><value>忽略规则</value></data>
+  <data name="GlobalIgnores" xml:space="preserve"><value>全局忽略规则</value></data>
+  <data name="AutoProps" xml:space="preserve"><value>自动属性</value></data>
+  <data name="Externals" xml:space="preserve"><value>外部引用</value></data>
+  <data name="MergeInfo" xml:space="preserve"><value>合并记录</value></data>
+  <data name="Special" xml:space="preserve"><value>特殊文件</value></data>
+  <data name="Other" xml:space="preserve"><value>其他属性</value></data>
+</root>

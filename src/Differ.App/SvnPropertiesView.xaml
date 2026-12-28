@@ -1,0 +1,145 @@
+<UserControl x:Class="Differ.App.SvnPropertiesView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:resources="clr-namespace:Differ.App.Resources"
+             Background="{DynamicResource Dui.Surface.Content}">
+    <UserControl.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceDictionary Source="Themes/Controls.xaml" />
+            </ResourceDictionary.MergedDictionaries>
+            <GridLength x:Key="PropertyNameWidth">206</GridLength>
+            <Style x:Key="PropertyHeader" TargetType="TextBlock">
+                <Setter Property="Margin" Value="12,0,0,0" />
+                <Setter Property="VerticalAlignment" Value="Center" />
+                <Setter Property="Foreground" Value="{DynamicResource Dui.Text.Secondary}" />
+                <Setter Property="FontWeight" Value="SemiBold" />
+                <Setter Property="FontSize" Value="{StaticResource Dui.Metrics.SecondaryFontSize}" />
+            </Style>
+            <Style x:Key="PropertyValue" TargetType="TextBox" BasedOn="{StaticResource Dui.Input.TextBox}">
+                <Setter Property="IsReadOnly" Value="True" />
+                <Setter Property="IsUndoEnabled" Value="False" />
+                <Setter Property="TextWrapping" Value="NoWrap" />
+                <Setter Property="HorizontalScrollBarVisibility" Value="Auto" />
+                <Setter Property="VerticalScrollBarVisibility" Value="Auto" />
+                <Setter Property="SelectionBrush" Value="{DynamicResource Dui.Status.Info}" />
+                <Setter Property="SelectionOpacity" Value="0.28" />
+                <Setter Property="MaxHeight" Value="108" />
+                <Setter Property="BorderBrush" Value="Transparent" />
+                <Setter Property="Padding" Value="8,3" />
+                <Setter Property="Margin" Value="3,3,4,3" />
+                <Setter Property="Background" Value="{DynamicResource Dui.Surface.Content}" />
+                <Style.Triggers>
+                    <Trigger Property="Text" Value="">
+                        <Setter Property="Visibility" Value="Collapsed" />
+                    </Trigger>
+                    <DataTrigger Binding="{Binding Kind}" Value="Unsupported">
+                        <Setter Property="Visibility" Value="Collapsed" />
+                    </DataTrigger>
+                </Style.Triggers>
+            </Style>
+            <Style x:Key="EmptyValue" TargetType="TextBlock">
+                <Setter Property="Text" Value="{x:Static resources:SvnPropertyStrings.Empty}" />
+                <Setter Property="ToolTip" Value="{x:Static resources:SvnPropertyStrings.EmptyHint}" />
+                <Setter Property="Margin" Value="12,0,0,0" />
+                <Setter Property="VerticalAlignment" Value="Center" />
+                <Setter Property="Foreground" Value="{DynamicResource Dui.Text.Secondary}" />
+                <Setter Property="Visibility" Value="Collapsed" />
+                <Style.Triggers>
+                    <Trigger Property="Tag" Value="">
+                        <Setter Property="Visibility" Value="Visible" />
+                    </Trigger>
+                    <DataTrigger Binding="{Binding Kind}" Value="Unsupported">
+                        <Setter Property="Visibility" Value="Collapsed" />
+                    </DataTrigger>
+                </Style.Triggers>
+            </Style>
+        </ResourceDictionary>
+    </UserControl.Resources>
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="26" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+        <Border Background="{DynamicResource Dui.Surface.PaneHeader}" BorderBrush="{DynamicResource Dui.Border.Subtle}"
+                BorderThickness="0,1">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="{StaticResource PropertyNameWidth}" />
+                    <ColumnDefinition />
+                    <ColumnDefinition />
+                </Grid.ColumnDefinitions>
+                <TextBlock Style="{StaticResource PropertyHeader}" Text="{x:Static resources:SvnPropertyStrings.Property}" />
+                <TextBlock x:Name="BaseHeader" Grid.Column="1" Style="{StaticResource PropertyHeader}" />
+                <TextBlock x:Name="MineHeader" Grid.Column="2" Style="{StaticResource PropertyHeader}" />
+            </Grid>
+        </Border>
+        <ItemsControl Grid.Row="1" ItemsSource="{Binding}" VirtualizingPanel.IsVirtualizing="True"
+                      VirtualizingPanel.VirtualizationMode="Recycling" VirtualizingPanel.ScrollUnit="Pixel">
+            <ItemsControl.Template>
+                <ControlTemplate TargetType="ItemsControl">
+                    <ScrollViewer CanContentScroll="True" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                        <ItemsPresenter />
+                    </ScrollViewer>
+                </ControlTemplate>
+            </ItemsControl.Template>
+            <ItemsControl.ItemsPanel>
+                <ItemsPanelTemplate><VirtualizingStackPanel /></ItemsPanelTemplate>
+            </ItemsControl.ItemsPanel>
+            <ItemsControl.ItemTemplate>
+                <DataTemplate>
+                    <Border BorderBrush="{DynamicResource Dui.Border.Subtle}" BorderThickness="0,0,0,1">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="{StaticResource PropertyNameWidth}" />
+                                <ColumnDefinition />
+                                <ColumnDefinition />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Margin="12,5,8,5" VerticalAlignment="Center">
+                                <DockPanel ToolTip="{Binding Target}">
+                                    <TextBlock x:Name="PropertyStatus" DockPanel.Dock="Right" Margin="6,0,0,0"
+                                               VerticalAlignment="Center" FontSize="{StaticResource Dui.Metrics.SecondaryFontSize}"
+                                               Text="{Binding Status}" Foreground="{DynamicResource Dui.Text.Secondary}" />
+                                    <TextBlock Text="{Binding DisplayName}" TextTrimming="CharacterEllipsis"
+                                               FontWeight="SemiBold" Foreground="{DynamicResource Dui.Text.Primary}" />
+                                </DockPanel>
+                                <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Name}"
+                                           FontSize="{StaticResource Dui.Metrics.SecondaryFontSize}"
+                                           Foreground="{DynamicResource Dui.Text.Secondary}" />
+                            </StackPanel>
+                            <Border Grid.Column="1" BorderThickness="1,0" BorderBrush="{DynamicResource Dui.Border.Subtle}" />
+                            <TextBox x:Name="BaseValue" Grid.Column="1" Style="{StaticResource PropertyValue}"
+                                     Text="{Binding BaseValue, Mode=OneWay}" AutomationProperties.Name="{Binding Name}" />
+                            <TextBox x:Name="MineValue" Grid.Column="2" Style="{StaticResource PropertyValue}"
+                                     Text="{Binding MineValue, Mode=OneWay}" AutomationProperties.Name="{Binding Name}" />
+                            <TextBlock Grid.Column="1" Style="{StaticResource EmptyValue}" Tag="{Binding BaseValue}" />
+                            <TextBlock Grid.Column="2" Style="{StaticResource EmptyValue}" Tag="{Binding MineValue}" />
+                            <TextBlock x:Name="PropertyError" Grid.Column="1" Grid.ColumnSpan="2" Margin="12,4"
+                                       Text="{Binding Error}" TextWrapping="Wrap" VerticalAlignment="Center"
+                                       Foreground="{DynamicResource Dui.Status.Error}" Visibility="Collapsed" />
+                        </Grid>
+                    </Border>
+                    <DataTemplate.Triggers>
+                        <DataTrigger Binding="{Binding Kind}" Value="Added">
+                            <Setter TargetName="PropertyStatus" Property="Foreground" Value="{DynamicResource Diff.Inline.Added.Brush}" />
+                            <Setter TargetName="MineValue" Property="Background" Value="{DynamicResource Diff.Cell.Added}" />
+                        </DataTrigger>
+                        <DataTrigger Binding="{Binding Kind}" Value="Deleted">
+                            <Setter TargetName="PropertyStatus" Property="Foreground" Value="{DynamicResource Diff.Inline.Deleted.Brush}" />
+                            <Setter TargetName="BaseValue" Property="Background" Value="{DynamicResource Diff.Cell.Deleted}" />
+                        </DataTrigger>
+                        <DataTrigger Binding="{Binding Kind}" Value="Modified">
+                            <Setter TargetName="PropertyStatus" Property="Foreground" Value="{DynamicResource Diff.Inline.Modified.Brush}" />
+                            <Setter TargetName="BaseValue" Property="Background" Value="{DynamicResource Diff.Cell.Deleted}" />
+                            <Setter TargetName="MineValue" Property="Background" Value="{DynamicResource Diff.Cell.Added}" />
+                        </DataTrigger>
+                        <DataTrigger Binding="{Binding Kind}" Value="Unsupported">
+                            <Setter TargetName="PropertyStatus" Property="Foreground" Value="{DynamicResource Dui.Status.Error}" />
+                            <Setter TargetName="PropertyError" Property="Visibility" Value="Visible" />
+                        </DataTrigger>
+                    </DataTemplate.Triggers>
+                </DataTemplate>
+            </ItemsControl.ItemTemplate>
+        </ItemsControl>
+    </Grid>
+</UserControl>

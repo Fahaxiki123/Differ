@@ -206,6 +206,9 @@ public sealed partial class DiffWindowViewModel : ObservableObject, IDisposable
 
     public IAsyncRelayCommand ApplyOptionsCommand { get; }
 
+    // Remains stable across F5, which replaces the snapshot session.
+    internal Guid TabId { get; } = Guid.NewGuid();
+
     public ExternalDiffSession Session => _session;
 
     public string ComparisonKey => _session.ComparisonKey;
@@ -498,6 +501,7 @@ public sealed partial class DiffWindowViewModel : ObservableObject, IDisposable
         }
 
         _isDisposed = true;
+        SvnProperties = [];
         DisposeEditor();
         DetachWorksheetTabs(WorksheetTabs);
         CancelSessionActions();
