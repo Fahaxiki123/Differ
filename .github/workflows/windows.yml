@@ -23,6 +23,15 @@ jobs:
       - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: 10.0.x
+      - name: Record Windows test environment
+        run: |
+          Add-Type -AssemblyName System.Windows.Forms
+          [Windows.Forms.Screen]::AllScreens | Format-Table Bounds, WorkingArea, Primary
+          Get-Culture | Select-Object Name
+          Get-UICulture | Select-Object Name
+          Get-CimInstance Win32_VideoController | Format-Table Name, CurrentHorizontalResolution, CurrentVerticalResolution
+          dotnet --info
+          Get-ChildItem "${env:ProgramFiles(x86)}/Microsoft/EdgeWebView/Application" -ErrorAction SilentlyContinue | Select-Object Name
       - name: Verify maintenance scripts
         run: |
           ./scripts/test-verify-and-clean.ps1
@@ -34,4 +43,20 @@ jobs:
         if: failure()
         run: |
           Get-ChildItem -LiteralPath "$env:RUNNER_TEMP/DifferVerification" -Filter *.log -ErrorAction SilentlyContinue |
-            ForEach-Object { Write-Host $_.Name; Get-Content -LiteralPath $_.FullName -Tail 50 }
+            ForEach-Object {
+              Write-Host $_.Name
+              if ($_.Name -eq 'test.log') { Get-Content -LiteralPath $_.FullName }
+              else { Get-Content -LiteralPath $_.FullName -Tail 50 }
+            }
+      - name: Save complete test reports
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: windows-reports
+          path: |
+            ${{ runner.temp }}/DifferVerification/test-results/*.trx
+            ${{ runner.temp }}/DifferVerification/summary.json
+            ${{ runner.temp }}/DifferVerification/test.log
+            ${{ runner.temp }}/DifferVerification/format.log
+          retention-days: 7
+          if-no-files-found: error
