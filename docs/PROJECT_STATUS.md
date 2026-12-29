@@ -2,6 +2,14 @@
 
 更新日期：2026-12-29。下方历史记录保留各自版本及当时的验证范围。
 
+## Differ 0.23.2 正式版（2026-12-29）
+
+[Windows x64 安装包](https://github.com/Fahaxiki123/Differ/releases/download/v0.23.2/Differ-0.23.2-win-x64-Setup.exe) · [校验值](https://github.com/Fahaxiki123/Differ/releases/download/v0.23.2/Differ-0.23.2-win-x64-Setup.exe.sha256) · [发布说明](https://github.com/Fahaxiki123/Differ/releases/tag/v0.23.2) · [源码标签](https://github.com/Fahaxiki123/Differ/tree/v0.23.2)
+
+- 三方合并重新显示共同基础时，恢复因窗格变宽被归零的水平偏移。用户主动改变位置时保留新位置。冲突选择、结果编辑和保存规则不变。
+- 相比 0.23.1 新增 6 项自动回归，覆盖隐藏和恢复基础栏、窄窗输入、减少动态效果及文件占用时的快照清理。
+- 本机和云端均使用 [完整桌面验证](BUILDING.md#完整桌面验证)。原位升级保留现有 TortoiseSVN 绑定和个人设置。
+
 ## Differ 0.23.1 正式版（2026-12-29）
 
 [Windows x64 安装包](https://github.com/Fahaxiki123/Differ/releases/download/v0.23.1/Differ-0.23.1-win-x64-Setup.exe) · [校验值](https://github.com/Fahaxiki123/Differ/releases/download/v0.23.1/Differ-0.23.1-win-x64-Setup.exe.sha256) · [发布说明](https://github.com/Fahaxiki123/Differ/releases/tag/v0.23.1) · [源码标签](https://github.com/Fahaxiki123/Differ/tree/v0.23.1)

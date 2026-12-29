@@ -4,11 +4,21 @@
 
 ## 下载
 
-**[下载 Differ 0.23.1 正式版 · Windows x64](https://github.com/Fahaxiki123/Differ/releases/download/v0.23.1/Differ-0.23.1-win-x64-Setup.exe)**
+**[下载 Differ 0.23.2 正式版 · Windows x64](https://github.com/Fahaxiki123/Differ/releases/download/v0.23.2/Differ-0.23.2-win-x64-Setup.exe)**
 
-[发布说明](https://github.com/Fahaxiki123/Differ/releases/tag/v0.23.1) · [SHA-256 校验文件](https://github.com/Fahaxiki123/Differ/releases/download/v0.23.1/Differ-0.23.1-win-x64-Setup.exe.sha256) · [对应源码](https://github.com/Fahaxiki123/Differ/tree/v0.23.1) · [最新稳定版入口](https://github.com/Fahaxiki123/Differ/releases/latest)
+[发布说明](https://github.com/Fahaxiki123/Differ/releases/tag/v0.23.2) · [SHA-256 校验文件](https://github.com/Fahaxiki123/Differ/releases/download/v0.23.2/Differ-0.23.2-win-x64-Setup.exe.sha256) · [对应源码](https://github.com/Fahaxiki123/Differ/tree/v0.23.2) · [最新稳定版入口](https://github.com/Fahaxiki123/Differ/releases/latest)
 
 安装包内含 .NET 10 和 WebView2 离线运行组件，无需安装 Office。安装包未做数字签名。
+
+### 0.23.2 更新（2026-12-29）
+
+**三方合并时，切换「显示基础」会保留横向阅读位置。** 查看长行时，隐藏共同基础会让两侧窗格变宽。如果整行刚好能放下，再次显示共同基础时，Differ 会回到之前正在看的位置。期间若你主动横向滚动、调整缩放或跳转到其他冲突，则以新位置为准。
+
+本次还补充了窄窗输入、三方合并滚动、减少动态效果和取消刷新时的回归测试。本机和 GitHub 使用同一套完整桌面验证，漏跑测试项目或跳过用例都会导致验证失败。
+
+**从 0.23.1 升级**　关闭 Differ 后运行新版安装包即可。已有的 TortoiseSVN 绑定和个人设置会保留，无需重新勾选集成选项。
+
+[完整发布说明](https://github.com/Fahaxiki123/Differ/releases/tag/v0.23.2) · [与 0.23.1 比较](https://github.com/Fahaxiki123/Differ/compare/v0.23.1...v0.23.2)
 
 ### 0.23.1 更新（2026-12-29）
 
@@ -168,12 +178,12 @@ pwsh -NoProfile -File .\scripts\publish.ps1
 
 从GitHub克隆后的依赖、源码边界与构建步骤见 [干净源码构建说明](docs/BUILDING.md)。默认测试不需要原始业务文档。
 
-要构建对应的正式版，请使用 [v0.23.1 源码](https://github.com/Fahaxiki123/Differ/tree/v0.23.1)，在干净检出中运行以下命令。最后一步需要事先备齐[离线安装器的构建输入](installer/README.md)。
+要构建对应的正式版，请使用 [v0.23.2 源码](https://github.com/Fahaxiki123/Differ/tree/v0.23.2)，在干净检出中运行以下命令。最后一步需要事先备齐[离线安装器的构建输入](installer/README.md)。
 
 ~~~powershell
 git fetch origin --tags
-git switch --detach v0.23.1
-pwsh -NoProfile -File scripts/verify-and-clean.ps1
+git switch --detach v0.23.2
+pwsh -NoProfile -File scripts/verify-and-clean.ps1 -FullDesktop
 pwsh -NoProfile -File scripts/publish.ps1
 pwsh -NoProfile -File scripts/build-installer.ps1
 ~~~

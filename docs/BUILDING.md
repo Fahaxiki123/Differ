@@ -9,11 +9,11 @@
 
 ## 选择与安装包一致的源码
 
-安装包版本、Release 标签和源码版本必须一致。最新下载入口见 [README](../README.md#下载)。要构建 0.23.1 正式版，请在干净检出中选择发布时的标签。
+安装包版本、Release 标签和源码版本必须一致。最新下载入口见 [README](../README.md#下载)。要构建 0.23.2 正式版，请在干净检出中选择发布时的标签。
 
 ```powershell
 git fetch origin --tags
-git switch --detach v0.23.1
+git switch --detach v0.23.2
 ```
 
 继续开发使用 `codex/ui-system-phase1` 分支。不要只修改工程版本号来把旧源码标成新版本；具体分支状态见 [项目状态](PROJECT_STATUS.md)。
@@ -28,7 +28,7 @@ pwsh -NoProfile -File scripts/verify-and-clean.ps1
 
 GitHub Actions 的 Windows 工作流在拉取请求及主干和开发分支推送时运行同一脚本，并额外验证维护脚本。在临时 Windows 执行机上启用完整桌面验证。运行结束后可在 Actions 下载 windows-reports，含每个测试工程的 TRX、失败日志和帧数据，保留 7 天。工作流只有读取源码权限，不会发布安装器。
 
-0.23.1 沿用既有 NPOI 2.7.4 和依赖版本。原有的 ImageSharp 2.1.10、System.Security.Cryptography.Pkcs 8.0.1 和 System.Security.Cryptography.Xml 8.0.2 有已知的 NuGet 审计告警。普通 dotnet build 仍按原有 TreatWarningsAsErrors 处理，可能在还原阶段中止。验证及发布脚本仅在锁定还原时将 NU1902、NU1903 按警告输出，再由 [审计核对脚本](../scripts/check-restore-audit.ps1) 逐项匹配 [现有公告清单](../scripts/nuget-audit-baseline.txt)。这些告警仍需跟进，不能将通过验证解读为依赖不存在安全风险。新告警和审计失败会中止流程，不要自动刷新清单。
+0.23.2 沿用既有 NPOI 2.7.4 和依赖版本。原有的 ImageSharp 2.1.10、System.Security.Cryptography.Pkcs 8.0.1 和 System.Security.Cryptography.Xml 8.0.2 有已知的 NuGet 审计告警。普通 dotnet build 仍按原有 TreatWarningsAsErrors 处理，可能在还原阶段中止。验证及发布脚本仅在锁定还原时将 NU1902、NU1903 按警告输出，再由 [审计核对脚本](../scripts/check-restore-audit.ps1) 逐项匹配 [现有公告清单](../scripts/nuget-audit-baseline.txt)。这些告警仍需跟进，不能将通过验证解读为依赖不存在安全风险。新告警和审计失败会中止流程，不要自动刷新清单。
 
 修改依赖须先复核许可和兼容性。用 dotnet restore Differ.sln --force-evaluate 重新生成锁，审查版本及内容哈希变化并同步更新第三方声明，再运行锁定验证。保持解决方案的项目引用与锁文件一起交付。
 
