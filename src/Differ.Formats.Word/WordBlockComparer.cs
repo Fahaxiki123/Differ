@@ -105,7 +105,7 @@ internal static class WordBlockComparer
             {
                 var rows = SequenceAligner.Align(
                     GroupRows(unit.OldItem.Blocks), GroupRows(unit.NewItem.Blocks),
-                    row => Signature(row, options));
+                    row => Signature(row, options), cancellationToken: cancellationToken);
                 cancellationToken.ThrowIfCancellationRequested();
                 var rowIndex = 0;
                 foreach (var row in rows)

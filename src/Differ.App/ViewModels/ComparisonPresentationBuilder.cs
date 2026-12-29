@@ -3,6 +3,7 @@ using System.Globalization;
 using Differ.App.Resources;
 using Differ.Core.Algorithms;
 using Differ.Core.Models;
+using Differ.Formats.Binary;
 
 namespace Differ.App.ViewModels;
 
@@ -35,7 +36,27 @@ internal static class ComparisonPresentationBuilder
 
         IReadOnlyList<DiffRowViewModel> allRows;
         DiffRowViewModel[] changedRows;
-        if (document.FileKind == FileKind.Excel && document.Nodes is DeferredSpreadsheetNodeList deferredNodes)
+        if (document.Nodes is DeferredBinaryNodeList binary)
+        {
+            var cache = new BinaryRowCache(binary);
+            var rows = new DiffRowViewModel[binary.Count];
+            var changes = new List<DiffRowViewModel>(binary.Summary.Changed);
+            for (var index = 0; index < rows.Length; index++)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var line = binary.GetLine(index);
+                rows[index] = new DiffRowViewModel(line.StableId, line.Path, line.Kind, line.OldOffset,
+                    string.Empty, line.NewOffset, string.Empty, null, 0)
+                {
+                    BinaryCache = cache,
+                    BinaryIndex = index
+                };
+                if (line.Kind != DiffKind.Unchanged) changes.Add(rows[index]);
+            }
+            allRows = rows;
+            changedRows = changes.ToArray();
+        }
+        else if (document.FileKind == FileKind.Excel && document.Nodes is DeferredSpreadsheetNodeList deferredNodes)
         {
             var eagerRows = Flatten(deferredNodes.EagerNodes, cancellationToken)
                 .Select(CreateDiffRow)
@@ -349,6 +370,16 @@ internal static class ComparisonPresentationBuilder
         CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        if (row.BinaryCache is { } binary)
+        {
+            return new TextDiffRowViewModel(row.StableId, row.Kind, row.OldIndex, row.NewIndex,
+                string.Empty, string.Empty, [], [])
+            {
+                Path = row.Path,
+                BinaryCache = binary,
+                BinaryIndex = row.BinaryIndex
+            };
+        }
         if (fileKind == FileKind.Text && row.Metadata.ContainsKey("editorAuthority"))
         {
             return new TextDiffRowViewModel(row.StableId, row.Kind, row.OldIndex, row.NewIndex,

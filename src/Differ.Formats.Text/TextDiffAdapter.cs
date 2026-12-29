@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text;
 using Differ.Core.Abstractions;
 using Differ.Core.Models;
+using Differ.Core.Services;
 using Differ.Formats.Text.Resources;
 using DiffPlex;
 using DiffPlex.DiffBuilder;
@@ -16,41 +17,11 @@ public sealed class TextDiffAdapter(ITextFileReader reader) : IFileDiffAdapter
     private static readonly CompositeFormat EncodingChangedFormat =
         CompositeFormat.Parse(TextStrings.AdapterEncodingChangedFormat);
 
-    private static readonly HashSet<string> OfficeAndKnownBinaryExtensions =
-        new(StringComparer.OrdinalIgnoreCase)
-        {
-            ".doc",
-            ".docx",
-            ".docm",
-            ".dotx",
-            ".rtf",
-            ".xls",
-            ".xlsx",
-            ".xlsm",
-            ".xlsb",
-            ".csv",
-            ".pdf",
-            ".png",
-            ".jpg",
-            ".jpeg",
-            ".gif",
-            ".bmp",
-            ".zip",
-            ".7z",
-            ".rar",
-            ".exe",
-            ".dll"
-        };
-
     private readonly SideBySideDiffBuilder _diffBuilder = new(new DiffPlex.Differ());
 
     public FileKind FileKind => FileKind.Text;
 
-    public bool CanHandle(string path)
-    {
-        var extension = Path.GetExtension(path);
-        return !OfficeAndKnownBinaryExtensions.Contains(extension);
-    }
+    public bool CanHandle(string path) => ComparisonInput.UsesTextAdapter(path);
 
     public async Task<DiffDocument> CompareAsync(
         DiffRequest request,

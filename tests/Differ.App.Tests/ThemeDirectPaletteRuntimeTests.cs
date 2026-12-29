@@ -96,6 +96,9 @@ public sealed class ThemeDirectPaletteRuntimeTests
         {
             using var fixture = new Fixture();
             fixture.Script("left.setSelection(new monaco.Range(1,1,1,6));right.setSelection(new monaco.Range(2,1,2,7));window.paletteOriginal=original;window.paletteModified=modified;");
+            // Both the selection and the Lua language service can invalidate a rendered
+            // line. Start the transition from an actual, stable syntax-coloured frame.
+            fixture.WaitForSelectedSyntax();
             var originalState = fixture.ModelState();
             var initial = fixture.ReadBodyColour();
             var tokenClasses = fixture.VisibleTokenClasses();
@@ -103,6 +106,7 @@ public sealed class ThemeDirectPaletteRuntimeTests
             fixture.Prepare(Color.FromRgb(23, 24, 28), Color.FromRgb(26, 28, 33), Color.FromRgb(245, 245, 247));
             Assert.Equal(initialSyntax, fixture.VisibleSyntaxColour());
             Assert.Equal(tokenClasses, fixture.VisibleTokenClasses());
+            fixture.AssertRedrawKeepsClassColours(tokenClasses);
             fixture.RenderPaletteAt(200);
             var displayed = fixture.ReadBodyColour();
             Assert.NotEqual(initial, displayed);
@@ -236,6 +240,35 @@ public sealed class ThemeDirectPaletteRuntimeTests
         {
             using var result = JsonDocument.Parse(Script(expression));
             return result.RootElement.EnumerateArray().Select(item => item.GetInt32()).ToArray();
+        }
+
+        public void WaitForSelectedSyntax()
+        {
+            Script("""
+                window.selectedSyntaxReady = false;
+                (() => {
+                    let previous;
+                    const sample = () => {
+                        const ready = document.fonts.status === 'loaded' &&
+                            left.getSelection().equalsRange(new monaco.Range(1,1,1,6)) &&
+                            right.getSelection().equalsRange(new monaco.Range(2,1,2,7));
+                        const tokens = [left,right].map(editor =>
+                            [...editor.getDomNode().querySelectorAll('.view-line span')].find(element =>
+                                element.isConnected && element.textContent.trim() === 'return' &&
+                                [...element.classList].some(name => /^mtk[0-9]+$/.test(name) && name !== 'mtk1')));
+                        const current = ready && tokens.every(Boolean)
+                            ? JSON.stringify(tokens.map(e => [e.className, getComputedStyle(e).color])) : null;
+                        if (current && current === previous) {
+                            window.selectedSyntaxReady = true;
+                            return;
+                        }
+                        previous = current;
+                        requestAnimationFrame(sample);
+                    };
+                    requestAnimationFrame(sample);
+                })();
+                """);
+            PumpUntil(() => Script("window.selectedSyntaxReady") == "true");
         }
 
         public int[] ReadBodyColour() => IntArray("window.readPaletteCss(getComputedStyle(document.body).backgroundColor)");

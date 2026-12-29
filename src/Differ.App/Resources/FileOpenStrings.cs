@@ -10,6 +10,8 @@ public static class FileOpenStrings
     public static string OpenCompare => Get();
     public static string OpenMerge => Get();
     public static string CompareTitle => Get();
+    public static string SnapshotTitle => Get();
+    public static string SnapshotPreparing => Get();
     public static string MergeTitle => Get();
     public static string Base => Get();
     public static string Mine => Get();

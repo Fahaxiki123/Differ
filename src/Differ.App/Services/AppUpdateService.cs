@@ -80,7 +80,8 @@ public interface IAppUpdateService
         AppReleaseInfo release,
         IProgress<UpdateDownloadProgress>? progress = null,
         CancellationToken cancellationToken = default);
-    UpdateLaunchResult LaunchInstaller(VerifiedUpdatePackage package, bool relaunchAfterInstall);
+    Task<UpdateLaunchResult> LaunchInstallerAsync(
+        VerifiedUpdatePackage package, bool relaunchAfterInstall, CancellationToken cancellationToken = default);
     void CleanupStaleDownloads();
 }
 
@@ -268,7 +269,8 @@ public sealed class GitHubAppUpdateService : IAppUpdateService, IDisposable
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(release);
-        if (!release.HasInstaller || !TryParseSemanticVersion(release.Version, out _))
+        if (!release.HasInstaller || !TryParseSemanticVersion(release.Version, out var version)
+            || !string.Equals(release.Version, FormatSemanticVersion(version), StringComparison.Ordinal))
         {
             throw new UpdateVerificationException(UpdateStrings.StatusNoInstallerAsset);
         }
@@ -289,8 +291,16 @@ public sealed class GitHubAppUpdateService : IAppUpdateService, IDisposable
         if (File.Exists(finalPath) && !IsReparsePoint(finalPath))
         {
             progress?.Report(new UpdateDownloadProgress(release.InstallerSizeBytes, release.InstallerSizeBytes, IsVerifying: true));
-            var existingHash = await ComputeFileSha256Async(finalPath, cancellationToken).ConfigureAwait(false);
-            if (HashesEqual(existingHash, expectedHash))
+            string? existingHash;
+            try
+            {
+                existingHash = await ComputeFileSha256Async(finalPath, cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                throw new UpdateVerificationException(UpdateStrings.ErrorCachedInstallerInvalid);
+            }
+            if (existingHash is not null && HashesEqual(existingHash, expectedHash))
             {
                 return new VerifiedUpdatePackage(release.Version, finalPath, expectedHash);
             }
@@ -386,56 +396,73 @@ public sealed class GitHubAppUpdateService : IAppUpdateService, IDisposable
         }
     }
 
-    public UpdateLaunchResult LaunchInstaller(VerifiedUpdatePackage package, bool relaunchAfterInstall)
+    internal Func<ProcessStartInfo, bool> StartInstaller { get; init; } = static startInfo =>
+    {
+        using var process = Process.Start(startInfo);
+        return process is not null;
+    };
+
+    public Task<UpdateLaunchResult> LaunchInstallerAsync(
+        VerifiedUpdatePackage package, bool relaunchAfterInstall, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(package);
-        if (!File.Exists(package.InstallerPath) || IsReparsePoint(package.InstallerPath))
-        {
-            return new UpdateLaunchResult(false, false, UpdateStrings.ErrorDownloadFailed);
-        }
+        // The final check can read hundreds of MiB. Keep file and process I/O off the dispatcher.
+        return Task.Run(() => VerifyAndLaunchAsync(package, relaunchAfterInstall, cancellationToken), cancellationToken);
+    }
 
-        var isInstalled = IsCurrentProcessInstalledCopy();
+    private async Task<UpdateLaunchResult> VerifyAndLaunchAsync(
+        VerifiedUpdatePackage package, bool relaunchAfterInstall, CancellationToken cancellationToken)
+    {
+        var invalid = new UpdateLaunchResult(false, false, UpdateStrings.ErrorCachedInstallerInvalid);
         try
         {
+            if (!TryParseSemanticVersion(package.Version, out var version) || !IsSha256Hex(package.Sha256))
+                return invalid;
+
+            var directory = Path.Combine(_updatesRoot, FormatSemanticVersion(version));
+            var path = Path.GetFullPath(package.InstallerPath);
+            if (!string.Equals(Path.GetDirectoryName(path), directory, StringComparison.OrdinalIgnoreCase)
+                || !path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)
+                || IsReparsePoint(path))
+                return invalid;
+            ValidateDirectoryChain(directory);
+
+            // Retain the same read-only handle through Process.Start. On Windows FileShare.Read
+            // excludes both writers and rename/delete while the bytes are checked and launched.
+            await using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read,
+                81920, FileOptions.Asynchronous | FileOptions.SequentialScan);
+            if (stream.Length is <= 0 or > MaximumInstallerBytes) return invalid;
+            var hash = await SHA256.HashDataAsync(stream, cancellationToken).ConfigureAwait(false);
+            if (!HashesEqual(Convert.ToHexString(hash), package.Sha256)) return invalid;
+
+            var isInstalled = IsCurrentProcessInstalledCopy();
+            var startInfo = new ProcessStartInfo(path)
+            {
+                UseShellExecute = !isInstalled,
+                WorkingDirectory = directory
+            };
             if (isInstalled)
             {
-                var startInfo = new ProcessStartInfo(package.InstallerPath)
-                {
-                    UseShellExecute = false,
-                    WorkingDirectory = Path.GetDirectoryName(package.InstallerPath) ?? _updatesRoot
-                };
                 startInfo.ArgumentList.Add("/S");
                 startInfo.ArgumentList.Add($"/WAITPID={Environment.ProcessId.ToString(CultureInfo.InvariantCulture)}");
                 startInfo.ArgumentList.Add(relaunchAfterInstall ? "/RELAUNCH=1" : "/RELAUNCH=0");
-                using var process = Process.Start(startInfo);
-                if (process is null)
-                {
-                    return new UpdateLaunchResult(false, true, string.Format(CultureInfo.CurrentCulture, LaunchFailedMessageFormat, "Process failed to start."));
-                }
-
-                return new UpdateLaunchResult(true, IsSilentInPlaceUpgrade: true);
             }
-            else
-            {
-                var startInfo = new ProcessStartInfo(package.InstallerPath)
-                {
-                    UseShellExecute = true,
-                    WorkingDirectory = Path.GetDirectoryName(package.InstallerPath) ?? _updatesRoot
-                };
-                using var process = Process.Start(startInfo);
-                if (process is null)
-                {
-                    return new UpdateLaunchResult(false, false, string.Format(CultureInfo.CurrentCulture, LaunchFailedMessageFormat, "Process failed to start."));
-                }
 
-                return new UpdateLaunchResult(true, IsSilentInPlaceUpgrade: false);
-            }
+            cancellationToken.ThrowIfCancellationRequested();
+            return StartInstaller(startInfo)
+                ? new UpdateLaunchResult(true, isInstalled)
+                : new UpdateLaunchResult(false, isInstalled, UpdateStrings.ErrorInstallerNotStarted);
         }
-        catch (Exception exception) when (exception is System.ComponentModel.Win32Exception or InvalidOperationException or IOException)
+        catch (Exception exception) when (exception is UnauthorizedAccessException or IOException
+            or UpdateVerificationException or ArgumentException or NotSupportedException or System.Security.SecurityException)
+        {
+            return invalid;
+        }
+        catch (Exception exception) when (exception is System.ComponentModel.Win32Exception or InvalidOperationException)
         {
             return new UpdateLaunchResult(
                 false,
-                isInstalled,
+                false,
                 string.Format(CultureInfo.CurrentCulture, LaunchFailedMessageFormat, exception.Message));
         }
     }
@@ -916,9 +943,10 @@ public sealed class GitHubAppUpdateService : IAppUpdateService, IDisposable
         return System.Text.Encoding.UTF8.GetString(memory.ToArray());
     }
 
-    private static async Task<string> ComputeFileSha256Async(string path, CancellationToken cancellationToken)
+    private static async Task<string?> ComputeFileSha256Async(string path, CancellationToken cancellationToken)
     {
         using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 81920, useAsync: true);
+        if (stream.Length is <= 0 or > MaximumInstallerBytes) return null;
         var hash = await SHA256.HashDataAsync(stream, cancellationToken).ConfigureAwait(false);
         return Convert.ToHexString(hash);
     }
@@ -960,9 +988,14 @@ public sealed class GitHubAppUpdateService : IAppUpdateService, IDisposable
     private static void EnsureSafeDirectory(string directory)
     {
         Directory.CreateDirectory(directory);
+        ValidateDirectoryChain(directory);
+    }
+
+    private static void ValidateDirectoryChain(string directory)
+    {
         for (var current = Path.GetFullPath(directory); !string.IsNullOrEmpty(current); current = Path.GetDirectoryName(current))
         {
-            if (Directory.Exists(current) && IsReparsePoint(current))
+            if (IsReparsePoint(current))
             {
                 throw new UpdateVerificationException(UpdateStrings.ErrorDownloadFailed);
             }

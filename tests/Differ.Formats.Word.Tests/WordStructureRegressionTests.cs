@@ -74,6 +74,23 @@ public sealed class WordStructureRegressionTests : IDisposable
     }
 
     [Fact]
+    public async Task MovingOneLargeTableRowDoesNotChangeRemainingCellsAsync()
+    {
+        var rows = Enumerable.Range(0, 3_000).Select(index => $"行-{index}").ToArray();
+        var result = await CompareAsync(
+            new Table(rows.Select(value => Row(value))),
+            new Table(rows.Prepend(rows[^1]).Take(rows.Length).Select(value => Row(value))));
+
+        Assert.Equal(1, result.Summary.Added);
+        Assert.Equal(1, result.Summary.Deleted);
+        Assert.Equal(0, result.Summary.Modified);
+        Assert.Equal(rows.Length - 1, result.Summary.Unchanged);
+        var first = result.Nodes.First(node => node.Kind == DiffKind.Unchanged);
+        Assert.Equal("1", first.Metadata["old.word.tableRow"]);
+        Assert.Equal("2", first.Metadata["new.word.tableRow"]);
+    }
+
+    [Fact]
     public async Task SplittingTableKeepsContentOwnershipVisibleAsync()
     {
         var result = await CompareAsync(

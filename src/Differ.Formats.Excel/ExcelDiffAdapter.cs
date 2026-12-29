@@ -35,6 +35,8 @@ public sealed class ExcelDiffAdapter : IFileDiffAdapter
         IgnoreWhitespace = false
     };
 
+    internal WorkbookReadLimits ReadLimits { get; init; } = new();
+
     public FileKind FileKind => FileKind.Excel;
 
     public bool CanHandle(string path)
@@ -73,7 +75,7 @@ public sealed class ExcelDiffAdapter : IFileDiffAdapter
         };
     }
 
-    private static async Task<ExcelLogicalWorkbook> ExtractMeasuredAsync(
+    private async Task<ExcelLogicalWorkbook> ExtractMeasuredAsync(
         string? path,
         bool compareFormatting,
         string stageName,
@@ -83,7 +85,7 @@ public sealed class ExcelDiffAdapter : IFileDiffAdapter
         return await ExtractAsync(path, compareFormatting, cancellationToken).ConfigureAwait(false);
     }
 
-    private static Task<ExcelLogicalWorkbook> ExtractAsync(
+    private Task<ExcelLogicalWorkbook> ExtractAsync(
         string? path,
         bool compareFormatting,
         CancellationToken cancellationToken)
@@ -109,7 +111,8 @@ public sealed class ExcelDiffAdapter : IFileDiffAdapter
                     ?? throw new InvalidDataException(ExcelStrings.AdapterWorkbookPartMissing);
                 var workbook = workbookPart.Workbook
                     ?? throw new InvalidDataException(ExcelStrings.AdapterWorkbookEmpty);
-                var sharedStrings = ReadSharedStrings(workbookPart, cancellationToken);
+                var budget = new WorkbookReadBudget(ReadLimits);
+                var sharedStrings = ReadSharedStrings(workbookPart, budget, cancellationToken);
                 var styles = compareFormatting ? new ExcelStyleResolver(workbookPart) : null;
                 var sheets = new List<ExcelSheet>();
                 var warnings = new List<string>();
@@ -135,6 +138,7 @@ public sealed class ExcelDiffAdapter : IFileDiffAdapter
                         sheet.Name?.Value ?? $"Sheet{sheetIndex}",
                         sheetIndex,
                         worksheetPart,
+                        budget,
                         sharedStrings,
                         styles,
                         ref hasFormulas,
@@ -147,7 +151,7 @@ public sealed class ExcelDiffAdapter : IFileDiffAdapter
             cancellationToken);
     }
 
-    private static string[] ReadSharedStrings(WorkbookPart workbookPart, CancellationToken cancellationToken)
+    private static string[] ReadSharedStrings(WorkbookPart workbookPart, WorkbookReadBudget budget, CancellationToken cancellationToken)
     {
         var sharedPart = workbookPart.SharedStringTablePart;
         if (sharedPart is null)
@@ -159,6 +163,7 @@ public sealed class ExcelDiffAdapter : IFileDiffAdapter
         using var stream = sharedPart.GetStream(FileMode.Open, FileAccess.Read);
         using var reader = XmlReader.Create(stream, SafeXmlSettings);
         var builder = new StringBuilder();
+        var buffer = new char[4096];
 
         while (reader.Read())
         {
@@ -167,18 +172,8 @@ public sealed class ExcelDiffAdapter : IFileDiffAdapter
                 continue;
             }
 
-            if (reader.LocalName == "sst")
-            {
-                if (int.TryParse(reader.GetAttribute("uniqueCount"), NumberStyles.None,
-                        CultureInfo.InvariantCulture, out var uniqueCount)
-                    && uniqueCount is > 0 and <= 10_000_000)
-                {
-                    strings.Capacity = uniqueCount;
-                }
-
-                continue;
-            }
-
+            // Ignore the optional uniqueCount hint. Only actual entries
+            // control list growth and the shared-string budget.
             if (reader.LocalName != "si")
             {
                 continue;
@@ -189,6 +184,7 @@ public sealed class ExcelDiffAdapter : IFileDiffAdapter
                 cancellationToken.ThrowIfCancellationRequested();
             }
 
+            budget.AddSharedString();
             if (reader.IsEmptyElement)
             {
                 strings.Add(string.Empty);
@@ -225,8 +221,25 @@ public sealed class ExcelDiffAdapter : IFileDiffAdapter
                     }
                     else if (reader.LocalName == "t" && !reader.IsEmptyElement)
                     {
-                        builder.Append(reader.ReadElementContentAsString());
-                        hasNode = !reader.EOF;
+                        // Limit even a single rich-text run before allocating
+                        // a complete string for it. Preserve spaces and CDATA.
+                        while (reader.Read() && reader.NodeType != XmlNodeType.EndElement)
+                        {
+                            if (reader.NodeType == XmlNodeType.Element)
+                            {
+                                throw new StructuralParseException(ExcelStrings.AdapterSharedStringInvalid);
+                            }
+
+                            if (!reader.HasValue) continue;
+                            int count;
+                            while ((count = reader.ReadValueChunk(buffer, 0, buffer.Length)) > 0)
+                            {
+                                cancellationToken.ThrowIfCancellationRequested();
+                                budget.AddSharedCharacters(count);
+                                builder.Append(buffer, 0, count);
+                            }
+                        }
+                        hasNode = reader.Read();
                         continue;
                     }
                 }
@@ -250,6 +263,7 @@ public sealed class ExcelDiffAdapter : IFileDiffAdapter
         string name,
         int index,
         WorksheetPart worksheetPart,
+        WorkbookReadBudget budget,
         string[] sharedStrings,
         ExcelStyleResolver? styles,
         ref bool hasFormulas,
@@ -265,7 +279,6 @@ public sealed class ExcelDiffAdapter : IFileDiffAdapter
         var hiddenColumns = new List<string>();
         var rowCellsBuffer = new List<ExcelCell>(64);
         var textBuilder = new StringBuilder();
-        var extractedCellCount = 0L;
         var seenWorksheetRoot = false;
         var rowsStrictlyAscending = true;
         var lastRowIndex = 0U;
@@ -315,7 +328,7 @@ public sealed class ExcelDiffAdapter : IFileDiffAdapter
                                 hasComments,
                                 formulas,
                                 pendingSharedFormulas,
-                                ref extractedCellCount,
+                                budget,
                                 ref hasFormulas,
                                 ref rowsStrictlyAscending,
                                 ref lastRowIndex,
@@ -380,6 +393,7 @@ public sealed class ExcelDiffAdapter : IFileDiffAdapter
                     continue;
                 }
 
+                budget.AddCell(rowsByIndex.Count + (row is null ? 1 : 0), (row?.Cells.Count ?? 0) + 1);
                 var blankCell = new ExcelCell(
                     position.Row,
                     position.Column,
@@ -395,7 +409,6 @@ public sealed class ExcelDiffAdapter : IFileDiffAdapter
                     row?.Hidden ?? false,
                     updatedCells,
                     position.Row <= 100 ? SpreadsheetDiffEngine.BuildRowSignature(updatedCells) : string.Empty);
-                SpreadsheetGridBudget.Validate(rowsByIndex.Count, updatedCells.Count, ++extractedCellCount);
             }
 
             rows = rowsByIndex.Values.OrderBy(row => row.RowIndex).ToList();
@@ -465,7 +478,7 @@ public sealed class ExcelDiffAdapter : IFileDiffAdapter
         bool hasComments,
         SharedFormulaResolver formulas,
         List<DeferredSharedFormula> pendingSharedFormulas,
-        ref long extractedCellCount,
+        WorkbookReadBudget budget,
         ref bool hasFormulas,
         ref bool rowsStrictlyAscending,
         ref uint lastRowIndex,
@@ -480,6 +493,7 @@ public sealed class ExcelDiffAdapter : IFileDiffAdapter
             }
 
             cancellationToken.ThrowIfCancellationRequested();
+            SpreadsheetGridBudget.Validate(rows.Count + 1, 0, budget.Cells);
             var rowAttr = reader.GetAttribute("r");
             var hasExplicitRowIndex = uint.TryParse(rowAttr, NumberStyles.None,
                 CultureInfo.InvariantCulture, out var rowIndex);
@@ -498,12 +512,12 @@ public sealed class ExcelDiffAdapter : IFileDiffAdapter
                         continue;
                     }
 
-                    if ((extractedCellCount & 255) == 0)
+                    if ((budget.Cells & 255) == 0)
                     {
                         cancellationToken.ThrowIfCancellationRequested();
                     }
 
-                    SpreadsheetGridBudget.Validate(rows.Count + 1, rowCellsBuffer.Count + 1, ++extractedCellCount);
+                    budget.AddCell(rows.Count + 1, rowCellsBuffer.Count + 1);
 
                     var cellRef = reader.GetAttribute("r");
                     var dataTypeToken = reader.GetAttribute("t");

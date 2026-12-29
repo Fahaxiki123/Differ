@@ -47,6 +47,8 @@ public static class UpdateStrings
     public static string ErrorNoRelease => Get();
     public static string ErrorInvalidMetadata => Get();
     public static string ErrorDownloadFailed => Get();
+    public static string ErrorCachedInstallerInvalid => Get();
+    public static string ErrorInstallerNotStarted => Get();
     public static string ErrorHashMismatch => Get();
     public static string ErrorUnsafeHost => Get();
     public static string ErrorLaunchFailedFormat => Get();

@@ -2,6 +2,7 @@ using System.Text;
 using System.Text.Json;
 using Differ.Core.Abstractions;
 using Differ.Core.Models;
+using Differ.Core.Security;
 using Differ.Formats.Csv;
 using Differ.Formats.Text;
 using DocumentFormat.OpenXml;
@@ -27,7 +28,8 @@ public sealed class KeyColumnAlignmentTests
 
         var result = await files.CompareAsync(["A"]);
 
-        Assert.Equal(extension == ".csv" ? 0 : 1, result.Summary.Changed);
+        Assert.Equal(1, result.Summary.Changed);
+        Assert.Equal(1, result.Summary.Moved);
         Assert.Empty(result.Warnings);
         var grid = Assert.Single(result.TabularSections);
         Assert.Equal(extension == ".csv" ? [1, 2, 3] : [3, 1, 2], grid.Rows.Select(row => row.OldIndex));
@@ -92,7 +94,8 @@ public sealed class KeyColumnAlignmentTests
         var result = await files.CompareAsync(["A", "C"]);
 
         Assert.Empty(result.Warnings);
-        Assert.Equal(extension == ".csv" ? 0 : 1, result.Summary.Changed);
+        Assert.Equal(1, result.Summary.Changed);
+        Assert.Equal(1, result.Summary.Moved);
         Assert.Equal([4, 3, 2, 1], result.TabularSections[0].Rows.Select(row => extension == ".csv" ? row.NewIndex : row.OldIndex));
     }
 
@@ -278,6 +281,51 @@ public sealed class KeyColumnAlignmentTests
         Assert.Equal(JsonSerializer.Serialize(defaultResult.Nodes), JsonSerializer.Serialize(result.Nodes));
     }
 
+    [Theory]
+    [InlineData(".xlsx")]
+    [InlineData(".xlsm")]
+    [InlineData(".xls")]
+    public async Task ExtractionBudgetAccumulatesAcrossSheetsButNotAcrossSidesAsync(string extension)
+    {
+        using var files = new KeyFixtures(extension);
+        var first = new SheetRows("first", [["id", "name"]]);
+        var second = new SheetRows("second", [["id", "name"]]);
+        files.CreateSheets("old", first, second);
+        files.CreateSheets("new", first, second);
+
+        var result = await files.CompareAsync([], new WorkbookReadLimits(Cells: 4));
+        Assert.Equal(2, result.TabularSections.Count);
+        Assert.Equal(0, result.Summary.Changed);
+
+        await Assert.ThrowsAsync<ComparisonResourceLimitException>(
+            () => files.CompareAsync([], new WorkbookReadLimits(Cells: 3)));
+    }
+
+    [Theory]
+    [InlineData(".xlsx")]
+    [InlineData(".xlsm")]
+    [InlineData(".xls")]
+    public async Task SharedStringBudgetChecksActualEntriesAndTextAcrossRunsAsync(string extension)
+    {
+        using var files = new KeyFixtures(extension);
+        foreach (var side in new[] { "old", "new" })
+        {
+            files.Create(side, [["first", "cat", "cat"]]);
+            if (extension != ".xls") files.UseSharedStrings(side);
+        }
+
+        // Two actual entries of 5 and 3 characters; repeated references do
+        // not consume additional entries. The OOXML count hint is stale.
+        var result = await files.CompareAsync([], new WorkbookReadLimits(SharedStrings: 2, SharedCharacters: 8));
+        Assert.Equal(0, result.Summary.Changed);
+        Assert.Equal("first", Assert.Single(Assert.Single(result.TabularSections).Rows).Cells[0].NewValue);
+
+        await Assert.ThrowsAsync<ComparisonResourceLimitException>(
+            () => files.CompareAsync([], new WorkbookReadLimits(SharedStrings: 1)));
+        await Assert.ThrowsAsync<ComparisonResourceLimitException>(
+            () => files.CompareAsync([], new WorkbookReadLimits(SharedCharacters: 7)));
+    }
+
     private sealed record SheetRows(string Name, string[][] Rows);
 
     private sealed class KeyFixtures(string extension) : IDisposable
@@ -362,13 +410,31 @@ public sealed class KeyColumnAlignmentTests
             worksheet.Save();
         }
 
-        public Task<DiffDocument> CompareAsync(IReadOnlyList<string> keys)
+        public void UseSharedStrings(string side)
+        {
+            using var document = SpreadsheetDocument.Open(FilePath(side), true);
+            var workbook = document.WorkbookPart!;
+            workbook.AddNewPart<SharedStringTablePart>().SharedStringTable = new SharedStringTable(
+                new SharedStringItem(new Run(new SpreadsheetText("fir")), new Run(new SpreadsheetText("st"))),
+                new SharedStringItem(new SpreadsheetText("cat")))
+            {
+                UniqueCount = 10_000_000U
+            };
+            foreach (var cell in workbook.WorksheetParts.Single().Worksheet!.Descendants<Cell>())
+            {
+                cell.DataType = CellValues.SharedString;
+                cell.InlineString = null;
+                cell.CellValue = new CellValue(cell.CellReference!.Value == "A1" ? "0" : "1");
+            }
+        }
+
+        public Task<DiffDocument> CompareAsync(IReadOnlyList<string> keys, WorkbookReadLimits? limits = null)
         {
             IFileDiffAdapter adapter = extension switch
             {
-                ".xls" => new XlsDiffAdapter(),
+                ".xls" => new XlsDiffAdapter { ReadLimits = limits ?? new() },
                 ".csv" => new CsvDiffAdapter(new TextFileReader()),
-                _ => new ExcelDiffAdapter()
+                _ => new ExcelDiffAdapter { ReadLimits = limits ?? new() }
             };
             return adapter.CompareAsync(new DiffRequest
             {

@@ -91,6 +91,83 @@ public sealed class BinaryDiffAdapterTests
     }
 
     [Fact]
+    public async Task LimitSizeSingleByteChangeRetainsEveryLineAndDoesNotEagerlyRenderHexAsync()
+    {
+        var testRoot = CreateTestDirectory();
+        try
+        {
+            var content = new byte[DiffPerformanceOptions.MaximumBinaryFileBytes];
+            var oldPath = Path.Combine(testRoot, "base.bin");
+            var newPath = Path.Combine(testRoot, "working.bin");
+            await File.WriteAllBytesAsync(oldPath, content);
+            var offset = content.Length / 2;
+            content[offset] = 0xFF;
+            await File.WriteAllBytesAsync(newPath, content);
+
+            var result = await CompareAsync(oldPath, newPath);
+            var rows = Assert.IsType<DeferredBinaryNodeList>(result.Nodes);
+            Assert.Equal(524288, rows.Count);
+            Assert.Equal(rows.Count - 1, result.Summary.Unchanged);
+            Assert.Equal(1, result.Summary.Modified);
+            Assert.Equal("bin:0:0", rows[0].StableId);
+            Assert.Equal(content.Length - 16, rows[^1].OldIndex);
+            Assert.Equal(DiffKind.Modified, rows.GetLine(offset / 16).Kind);
+            var node = rows[offset / 16];
+            Assert.Equal(offset, node.NewIndex);
+            Assert.Equal("00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00", node.OldValue);
+            Assert.Equal("FF 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00", node.NewValue);
+        }
+        finally
+        {
+            Directory.Delete(testRoot, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task ClippedTailAndRepeatedMiddleKeepPhysicalOffsetsWhenFilteringAsync()
+    {
+        var testRoot = CreateTestDirectory();
+        try
+        {
+            var content = new byte[16 * 3000 + 3];
+            var oldPath = Path.Combine(testRoot, "base.bin");
+            var newPath = Path.Combine(testRoot, "working.bin");
+            await File.WriteAllBytesAsync(oldPath, content);
+            content[16] = 128;
+            content[^1] = 255;
+            await File.WriteAllBytesAsync(newPath, content);
+            var result = await new BinaryDiffAdapter().CompareAsync(new DiffRequest
+            {
+                RelativePath = "working.bin",
+                BaseFilePath = oldPath,
+                CurrentFilePath = newPath,
+                Options = new DiffOptions { IncludeUnchanged = false }
+            }, CancellationToken.None);
+
+            Assert.Equal(2, result.Nodes.Count);
+            Assert.Equal(DiffSummary.FromNodes(result.Nodes), result.Summary);
+            Assert.Equal(2, result.Summary.Modified);
+            Assert.Equal(16, result.Nodes[0].OldIndex);
+            Assert.Equal("bin:3000:3000", result.Nodes[1].StableId);
+            Assert.Equal("00 00 FF", result.Nodes[1].NewValue);
+            Assert.Equal("00 00 00", result.Nodes[1].OldValue);
+        }
+        finally
+        {
+            Directory.Delete(testRoot, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task AlreadyCancelledRequestCannotReturnTheIdenticalEmptyResultAsync()
+    {
+        using var source = new CancellationTokenSource();
+        source.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            new BinaryDiffAdapter().CompareAsync(new DiffRequest { RelativePath = "empty.bin" }, source.Token));
+    }
+
+    [Fact]
     public async Task OversizedFileThrowsActionableErrorAsync()
     {
         var testRoot = CreateTestDirectory();

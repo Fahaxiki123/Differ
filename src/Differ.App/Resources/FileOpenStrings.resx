@@ -5,6 +5,8 @@
   <data name="OpenCompare" xml:space="preserve"><value>比较两个文件…</value></data>
   <data name="OpenMerge" xml:space="preserve"><value>三方文本合并…</value></data>
   <data name="CompareTitle" xml:space="preserve"><value>选择要比较的文件</value></data>
+  <data name="SnapshotTitle" xml:space="preserve"><value>Differ · 准备比较</value></data>
+  <data name="SnapshotPreparing" xml:space="preserve"><value>正在创建只读快照…</value></data>
   <data name="MergeTitle" xml:space="preserve"><value>选择三方合并文件</value></data>
   <data name="Base" xml:space="preserve"><value>共同基础</value></data>
   <data name="Mine" xml:space="preserve"><value>我的文件</value></data>

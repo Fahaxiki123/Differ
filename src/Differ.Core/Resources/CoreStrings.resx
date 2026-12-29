@@ -11,4 +11,8 @@
   <data name="GuardExpandedTooLargeFormat" xml:space="preserve"><value>Office 文件解压后超过安全上限 {0:N0} 字节。</value></data>
   <data name="GuardSuspiciousRatioFormat" xml:space="preserve"><value>Office 部件 {0} 的压缩比异常（{1:N1}:1）。</value></data>
   <data name="GuardInvalidPackageStructure" xml:space="preserve"><value>Office 文件的压缩包结构损坏，无法可靠读取文档内容。</value></data>
+  <data name="SnapshotFileLimitFormat" xml:space="preserve"><value>此格式的单个文件不能超过 {0:N0} MiB。请缩小文件后重试。</value></data>
+  <data name="SnapshotPropertyLimit" xml:space="preserve"><value>SVN 属性两侧合计超过 1 MiB，无法完整显示。</value></data>
+  <data name="SnapshotDiskFullFormat" xml:space="preserve"><value>快照所在磁盘空间不足。请清理磁盘后重试，复制后需保留至少 {0:N0} MiB 可用空间。</value></data>
+  <data name="SnapshotSpaceUnavailable" xml:space="preserve"><value>无法确认快照所在磁盘的可用空间，请检查磁盘和访问权限后重试。</value></data>
 </root>

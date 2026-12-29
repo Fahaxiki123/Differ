@@ -29,6 +29,12 @@ public static class DiffPerformanceOptions
 
     public const int MaximumEditorDetailedLineCharacters = 100_000;
 
+    public const long MaximumOfficeSnapshotBytes = Security.OfficePackageGuard.DefaultMaxExpandedBytes;
+
+    public const long MaximumPropertyPairBytes = 1024 * 1024;
+
+    public const long SnapshotReservedFreeBytes = 64L * 1024 * 1024;
+
     // Text views materialize the whole file as a decoded string, so the
     // readable size ceiling is a centrally configured threshold instead of
     // an inline int.MaxValue check.
@@ -50,10 +56,16 @@ public static class DiffPerformanceOptions
     // the UI materializes its left/right cell presentation objects.
     public const long MaximumTabularCells = 1_000_000;
 
-    // Binary comparison materializes hex lines for both sides plus the
-    // alignment key set, so the ceiling is below the text one. Keep it
-    // here so large-file behavior can be benchmarked and adjusted centrally.
+    // Per input. The shared-string table is read before any sheet, so its
+    // entries and UTF-16 content need independent limits.
+    public const long MaximumSharedStrings = MaximumTabularCells;
+
+    public const long MaximumSharedStringCharacters = 32L * 1024 * 1024;
+
+    // Binary alignment still retains both inputs and a row index.
     public const long MaximumBinaryFileBytes = 8L * 1024 * 1024;
 
     public const int HexLineBytes = 16;
+
+    public const int BinaryRenderedRowCacheSize = 512;
 }

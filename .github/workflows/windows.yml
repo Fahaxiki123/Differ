@@ -1,0 +1,37 @@
+name: Windows regression tests
+
+on:
+  pull_request:
+  push:
+    branches: [main, codex/ui-system-phase1]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: windows-2025
+    timeout-minutes: 35
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+      - name: Verify maintenance scripts
+        run: |
+          ./scripts/test-verify-and-clean.ps1
+          ./scripts/test-clean-workspace.ps1
+          ./scripts/test-update-dev-preview.ps1
+      - name: Verify locked dependencies, Release build, tests and format
+        run: ./scripts/verify-and-clean.ps1 -LogDirectory "$env:RUNNER_TEMP/DifferVerification"
+      - name: Show verification failures
+        if: failure()
+        run: |
+          Get-ChildItem -LiteralPath "$env:RUNNER_TEMP/DifferVerification" -Filter *.log -ErrorAction SilentlyContinue |
+            ForEach-Object { Write-Host $_.Name; Get-Content -LiteralPath $_.FullName -Tail 50 }

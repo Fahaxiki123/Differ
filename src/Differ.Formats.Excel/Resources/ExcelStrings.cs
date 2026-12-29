@@ -17,6 +17,7 @@ public static class ExcelStrings
     public static string AdapterFormulaWarning => Get();
     public static string AdapterFormulaDetailsFormat => Get();
     public static string AdapterGridLimit => Get();
+    public static string AdapterSharedStringLimit => Get();
     public static string AdapterInvalidAddress => Get();
     public static string AdapterSharedFormulaInvalid => Get();
     public static string AdapterSharedStringInvalid => Get();

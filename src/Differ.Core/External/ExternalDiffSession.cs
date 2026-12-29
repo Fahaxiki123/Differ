@@ -33,6 +33,8 @@ public sealed record ExternalDiffSession
 
     public string? PreparationError { get; init; }
 
+    public bool InputSizeLimitExceeded { get; init; }
+
     [JsonIgnore]
     public string ComparisonKey => string.IsNullOrEmpty(BaseSha256)
         || string.IsNullOrEmpty(MineSha256)

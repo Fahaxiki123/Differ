@@ -5,35 +5,32 @@
 - Windows 10/11 x64，.NET 10 SDK。
 - 完整验证/发布/清理脚本需要 PowerShell 7。
 - 文本编辑器运行和实际浏览器回归测试需要 Microsoft Edge WebView2 Runtime。
-- 首次 NuGet 还原需要访问 NuGet；版本集中锁定在 Directory.Packages.props。
+- 首次还原需要访问 NuGet。直接依赖在 Directory.Packages.props 集中指定，解决方案中各项目用 packages.lock.json 固定实际还原结果，含 win-x64 运行时依赖。
 
 ## 选择与安装包一致的源码
 
-安装包版本、Release 标签和源码版本必须一致。最新下载入口见 [README](../README.md#下载)。要复现 0.21.20 正式版，请在干净检出中选择发布时的标签，而不是使用一个可能已继续开发的分支：
+安装包版本、Release 标签和源码版本必须一致。最新下载入口见 [README](../README.md#下载)。要构建 0.23.1 正式版，请在干净检出中选择发布时的标签。
 
 ```powershell
 git fetch origin --tags
-git switch --detach v0.21.20
+git switch --detach v0.23.1
 ```
 
 继续开发使用 `codex/ui-system-phase1` 分支。不要只修改工程版本号来把旧源码标成新版本；具体分支状态见 [项目状态](PROJECT_STATUS.md)。
 
 ## 构建与验证
 
-在选定版本的仓库根目录执行：
+在仓库根目录运行以下命令。它依次执行锁定还原、依赖审计核对、Release 构建、完整自动测试、格式检查和清理。任何一步失败都会返回失败状态。
 
-```powershell
-dotnet restore Differ.sln
-dotnet build Differ.sln -c Release
-dotnet test Differ.sln -c Release --no-build
-dotnet format Differ.sln --verify-no-changes --no-restore
-```
-
-推荐完整验证和自动清理入口：
-
-```powershell
+~~~powershell
 pwsh -NoProfile -File scripts/verify-and-clean.ps1
-```
+~~~
+
+GitHub Actions 的 Windows 工作流在拉取请求及主干和开发分支推送时运行同一脚本，并额外验证维护脚本。测试报告保存在执行机的项目外目录。桌面与截图专项按下节说明显式启用。工作流只有读取源码权限，不会发布安装器。
+
+0.23.1 沿用既有 NPOI 2.7.4 和依赖版本。原有的 ImageSharp 2.1.10、System.Security.Cryptography.Pkcs 8.0.1 和 System.Security.Cryptography.Xml 8.0.2 有已知的 NuGet 审计告警。普通 dotnet build 仍按原有 TreatWarningsAsErrors 处理，可能在还原阶段中止。验证及发布脚本仅在锁定还原时将 NU1902、NU1903 按警告输出，再由 [审计核对脚本](../scripts/check-restore-audit.ps1) 逐项匹配 [现有公告清单](../scripts/nuget-audit-baseline.txt)。这些告警仍需跟进，不能将通过验证解读为依赖不存在安全风险。新告警和审计失败会中止流程，不要自动刷新清单。
+
+修改依赖须先复核许可和兼容性。用 dotnet restore Differ.sln --force-evaluate 重新生成锁，审查版本及内容哈希变化并同步更新第三方声明，再运行锁定验证。保持解决方案的项目引用与锁文件一起交付。
 
 自动测试自行生成 DOCX/XLSX 等合成样本，或使用 tests 内明确保留的最小测试数据，不依赖开发电脑的 `测试用例` 业务原件。原始业务文件的人工验收属于单独范围。
 

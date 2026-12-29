@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text;
+using Differ.Core.Algorithms;
 using Differ.Core.Models;
 using Differ.Formats.Excel.Resources;
 
@@ -234,18 +235,20 @@ internal static class LogicalRowMapper
             prevMatchedLeft = left;
         }
 
-        int[]? matchedOldRank = null;
+        // Only matched records participate. Inserting or removing a record
+        // shifts coordinates, and moving one record can shift every other one.
+        // Keep the largest stable subsequence and mark only records outside it.
+        bool[]? stable = null;
         if (!isMonotonic)
         {
-            matchedOldRank = new int[oldData.Count];
-            var rank = 0;
-            for (var left = 0; left < oldData.Count; left++)
+            var matched = new int[pairCount];
+            var count = 0;
+            foreach (var left in pairOfRight)
             {
-                if (consumedOld[left])
-                {
-                    matchedOldRank[left] = rank++;
-                }
+                if (left >= 0) matched[count++] = left;
             }
+
+            stable = SequenceAligner.LongestIncreasingSubsequenceMask(matched, cancellationToken);
         }
 
         var deleted = new List<int>();
@@ -269,7 +272,7 @@ internal static class LogicalRowMapper
                 }
 
                 var basis = bases[right];
-                var moved = !isMonotonic && matchedOldRank![left] != matchedNewRank;
+                var moved = stable is not null && !stable[matchedNewRank];
                 matchedNewRank++;
                 Add(oldData[left], newData[right], basis.Basis, basis.Confidence, false, moved);
             }

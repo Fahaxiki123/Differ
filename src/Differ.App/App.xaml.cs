@@ -8,6 +8,7 @@ using Differ.App.Services;
 using Differ.App.ViewModels;
 using Differ.Core.Abstractions;
 using Differ.Core.External;
+using Differ.Core.Security;
 using Differ.Core.Services;
 using Differ.Formats.Binary;
 using Differ.Formats.Csv;
@@ -237,7 +238,14 @@ public partial class App : Application, IDisposable
         var (launcher, started) = SvnPropertyInbox.GetInvocation(request);
         using var preparing = request.InvocationSource == "tortoisesvn"
             ? SvnPropertyInbox.BeginContent(launcher) : null;
-        var session = (await PrepareSessionAsync(sessionStore, request)) with
+        var prepared = await PrepareSessionAsync(sessionStore, request);
+        if (prepared is null)
+        {
+            Shutdown();
+            return;
+        }
+
+        var session = prepared with
         {
             LauncherProcessId = launcher,
             InvokedUtc = started
@@ -331,15 +339,41 @@ public partial class App : Application, IDisposable
         }
     }
 
-    private static async Task<ExternalDiffSession> PrepareSessionAsync(
+    internal static async Task<ExternalDiffSession?> PrepareSessionAsync(
         ExternalDiffSessionStore sessionStore,
-        ExternalDiffRequest request)
+        ExternalDiffRequest request,
+        Func<string, SnapshotProgressWindow>? createProgressWindow = null)
     {
+        using var cancellation = new CancellationTokenSource();
+        var token = cancellation.Token;
+        SnapshotProgressWindow? progress = null;
+        void OnClosed(object? sender, EventArgs args) => cancellation.Cancel();
+
         try
         {
-            return await sessionStore.CreateAsync(
-                request,
-                CancellationToken.None);
+            // Opening inputs and querying disk space can block before the
+            // first asynchronous read. Keep that work off the dispatcher too.
+            var copy = Task.Run(() => sessionStore.CreateAsync(request, token), token);
+            await Task.WhenAny(copy, Task.Delay(TimeSpan.FromMilliseconds(800)));
+            if (!copy.IsCompleted)
+            {
+                var name = Path.GetFileName(request.FileTypePath);
+                progress = createProgressWindow?.Invoke(name) ?? new SnapshotProgressWindow(name);
+                progress.Closed += OnClosed;
+                progress.Show();
+            }
+
+            var session = await copy;
+            if (!token.IsCancellationRequested) return session;
+
+            // The user may close the progress window after the last write
+            // but before the continuation runs. No other process owns it yet.
+            sessionStore.TryDelete(session);
+            return null;
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            return null;
         }
         catch (Exception exception) when (
             exception is IOException
@@ -347,12 +381,24 @@ public partial class App : Application, IDisposable
             or ArgumentException
             or NotSupportedException)
         {
+            if (token.IsCancellationRequested) return null;
             return ExternalDiffSession.CreateFailed(
                 request,
                 string.Format(
                     CultureInfo.CurrentCulture,
                     SessionSnapshotFailedMessageFormat,
-                    exception.Message));
+                    exception.Message)) with
+            {
+                InputSizeLimitExceeded = exception is ComparisonResourceLimitException
+            };
+        }
+        finally
+        {
+            if (progress is not null)
+            {
+                progress.Closed -= OnClosed;
+                if (progress.IsVisible) progress.Close();
+            }
         }
     }
 

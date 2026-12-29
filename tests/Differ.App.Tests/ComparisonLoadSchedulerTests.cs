@@ -112,6 +112,82 @@ public sealed class ComparisonLoadSchedulerTests
         await Task.WhenAll(first, second);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AbandonedQueueReleasesAllLinkedTokens(bool shutDown)
+    {
+        using var scheduler = new ComparisonLoadScheduler();
+        var started = NewSignal();
+        var release = NewSignal();
+        var active = 0;
+        Task<int> BlockWorker() => scheduler.RunAsync(() => false, async token =>
+        {
+            if (Interlocked.Increment(ref active) == 2) started.TrySetResult();
+            await release.Task.WaitAsync(token);
+            return 1;
+        }, CancellationToken.None);
+        var workers = Task.WhenAll(BlockWorker(), BlockWorker());
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+        using var cancellation = new CancellationTokenSource();
+        var queued = Enumerable.Range(0, 128).Select(_ =>
+            scheduler.RunAsync(() => false, _ => Task.FromResult(0), cancellation.Token)).ToArray();
+        if (shutDown)
+        {
+            scheduler.Dispose();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => workers.WaitAsync(TimeSpan.FromSeconds(5)));
+        }
+        else
+        {
+            cancellation.Cancel();
+            var drained = scheduler.RunAsync(() => true, _ => Task.FromResult(2), CancellationToken.None);
+            release.TrySetResult();
+            await Task.WhenAll(workers, drained).WaitAsync(TimeSpan.FromSeconds(5));
+        }
+
+        foreach (var task in queued)
+        {
+            var error = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => task);
+            // A canceled task alone says nothing about the link still rooted
+            // in the scheduler. WaitHandle must reject a disposed source.
+            Assert.True(error.CancellationToken.IsCancellationRequested);
+            Assert.Throws<ObjectDisposedException>(() => error.CancellationToken.WaitHandle);
+        }
+    }
+
+    [Fact]
+    public async Task ConcurrentScheduleAndShutdownNeverStrandsAcceptedWork()
+    {
+        using var scheduler = new ComparisonLoadScheduler();
+        var start = NewSignal();
+        var submissions = Enumerable.Range(0, 64).Select(async _ =>
+        {
+            await start.Task;
+            Task<int> task;
+            try
+            {
+                task = scheduler.RunAsync(() => false, async token =>
+                {
+                    await Task.Delay(Timeout.InfiniteTimeSpan, token);
+                    return 1;
+                }, CancellationToken.None);
+            }
+            catch (ObjectDisposedException)
+            {
+                return;
+            }
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => task);
+        }).ToArray();
+        start.SetResult();
+        scheduler.Dispose();
+        await Task.WhenAll(submissions).WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Throws<ObjectDisposedException>(() =>
+        {
+            _ = scheduler.RunAsync(() => false, _ => Task.FromResult(1), CancellationToken.None);
+        });
+    }
+
     private static TaskCompletionSource NewSignal()
     {
         return new TaskCompletionSource(

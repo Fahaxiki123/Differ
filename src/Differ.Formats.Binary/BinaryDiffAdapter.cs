@@ -28,6 +28,7 @@ public sealed class BinaryDiffAdapter : IFileDiffAdapter
         DiffRequest request,
         CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         var oldBytes = await ReadAllAsync(
                 request.BaseFilePath,
                 cancellationToken)
@@ -39,6 +40,7 @@ public sealed class BinaryDiffAdapter : IFileDiffAdapter
 
         // Identical bytes short-circuit before line materialization and
         // alignment, which is the common case for untouched snapshots.
+        cancellationToken.ThrowIfCancellationRequested();
         if (oldBytes.AsSpan().SequenceEqual(newBytes))
         {
             return new DiffDocument
@@ -53,32 +55,8 @@ public sealed class BinaryDiffAdapter : IFileDiffAdapter
         }
 
         cancellationToken.ThrowIfCancellationRequested();
-        var matches = SequenceAligner.Align(
-            SplitLines(oldBytes),
-            SplitLines(newBytes),
-            line => Convert.ToHexString(line));
-
-        var nodes = new List<DiffNode>(matches.Count);
-        foreach (var match in matches)
-        {
-            var kind = MapKind(match.Kind);
-            if (!request.Options.IncludeUnchanged && kind == DiffKind.Unchanged)
-            {
-                continue;
-            }
-
-            nodes.Add(new DiffNode
-            {
-                StableId = $"bin:{match.OldIndex?.ToString(CultureInfo.InvariantCulture) ?? "-"}"
-                    + $":{match.NewIndex?.ToString(CultureInfo.InvariantCulture) ?? "-"}",
-                Path = $"字节行 {FormatOffset(match.NewIndex ?? match.OldIndex)}",
-                Kind = kind,
-                OldValue = match.OldItem is null ? null : FormatHexLine(match.OldItem),
-                NewValue = match.NewItem is null ? null : FormatHexLine(match.NewItem),
-                OldIndex = match.OldIndex * DiffPerformanceOptions.HexLineBytes,
-                NewIndex = match.NewIndex * DiffPerformanceOptions.HexLineBytes
-            });
-        }
+        var nodes = DeferredBinaryNodeList.Create(oldBytes, newBytes,
+            request.Options.IncludeUnchanged, cancellationToken);
 
         return new DiffDocument
         {
@@ -86,7 +64,7 @@ public sealed class BinaryDiffAdapter : IFileDiffAdapter
             FileKind = FileKind.Binary,
             BaseRevision = request.BaseRevision,
             Nodes = nodes,
-            Summary = DiffSummary.FromNodes(nodes),
+            Summary = nodes.Summary,
             Warnings = []
         };
     }
@@ -108,68 +86,18 @@ public sealed class BinaryDiffAdapter : IFileDiffAdapter
             bufferSize: 128 * 1024,
             FileOptions.Asynchronous | FileOptions.SequentialScan);
 
-        if (stream.Length > DiffPerformanceOptions.MaximumBinaryFileBytes)
+        var length = stream.Length;
+        if (length > DiffPerformanceOptions.MaximumBinaryFileBytes)
         {
             throw new IOException(string.Format(
                 CultureInfo.CurrentCulture,
                 FileTooLargeFormat,
-                stream.Length,
+                length,
                 DiffPerformanceOptions.MaximumBinaryFileBytes));
         }
 
-        var bytes = new byte[(int)stream.Length];
+        var bytes = new byte[(int)length];
         await stream.ReadExactlyAsync(bytes, cancellationToken).ConfigureAwait(false);
         return bytes;
-    }
-
-    private static List<byte[]> SplitLines(byte[] bytes)
-    {
-        var lineLength = DiffPerformanceOptions.HexLineBytes;
-        var lines = new List<byte[]>((bytes.Length + lineLength - 1) / lineLength);
-        for (var offset = 0; offset < bytes.Length; offset += lineLength)
-        {
-            var length = Math.Min(lineLength, bytes.Length - offset);
-            var line = new byte[length];
-            Array.Copy(bytes, offset, line, 0, length);
-            lines.Add(line);
-        }
-
-        return lines;
-    }
-
-    private static string FormatHexLine(byte[] line)
-    {
-        var builder = new StringBuilder(line.Length * 3);
-        foreach (var value in line)
-        {
-            if (builder.Length > 0)
-            {
-                builder.Append(' ');
-            }
-
-            builder.Append(value.ToString("X2", CultureInfo.InvariantCulture));
-        }
-
-        return builder.ToString();
-    }
-
-    private static string FormatOffset(int? lineIndex)
-    {
-        return lineIndex is { } index
-            ? (index * DiffPerformanceOptions.HexLineBytes)
-                .ToString(CultureInfo.InvariantCulture)
-            : "-";
-    }
-
-    private static DiffKind MapKind(SequenceMatchKind kind)
-    {
-        return kind switch
-        {
-            SequenceMatchKind.Equal => DiffKind.Unchanged,
-            SequenceMatchKind.Added => DiffKind.Added,
-            SequenceMatchKind.Deleted => DiffKind.Deleted,
-            SequenceMatchKind.Modified => DiffKind.Modified,
-            _ => DiffKind.Unsupported
-        };
     }
 }

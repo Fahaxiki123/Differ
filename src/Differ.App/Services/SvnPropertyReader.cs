@@ -3,6 +3,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
 using Differ.App.Resources;
+using Differ.Core.Algorithms;
 using Differ.Core.External;
 
 namespace Differ.App.Services;
@@ -16,7 +17,7 @@ internal sealed record SvnPropertyChange(
 
 internal static partial class SvnPropertyReader
 {
-    private const int MaximumPairBytes = 1024 * 1024;
+    private const long MaximumPairBytes = DiffPerformanceOptions.MaximumPropertyPairBytes;
     private const int MaximumTitlePath = 80;
     private const int MaxPath = 260;
     private static readonly UTF8Encoding Utf8 = new(false, true);
@@ -71,7 +72,7 @@ internal static partial class SvnPropertyReader
         // Failed sessions contain the original input paths. Never read those as snapshots.
         if (session.PreparationError is not null)
         {
-            return Failure(SvnPropertyStrings.PropertyReadError);
+            return Failure(session.InputSizeLimitExceeded ? SvnPropertyStrings.PropertyTooLarge : SvnPropertyStrings.PropertyReadError);
         }
 
         try

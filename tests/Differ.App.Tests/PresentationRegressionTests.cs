@@ -26,6 +26,56 @@ public sealed class PresentationRegressionTests
         Assert.All(row.NewSegments, segment => Assert.False(segment.IsChanged));
     }
 
+    [Theory]
+    [InlineData(30)]
+    [InlineData(3000)]
+    public async Task DifferencesOnlyShowsOneMovedRecordWithOriginalCoordinatesAsync(int count)
+    {
+        using var files = new TemporaryComparison();
+        var ids = Enumerable.Range(1, count).ToArray();
+        WriteRows(files.BasePath, ids);
+        WriteRows(files.MinePath, ids.TakeLast(1).Concat(ids.SkipLast(1)));
+        using var scheduler = new ComparisonLoadScheduler();
+        using var viewModel = files.CreateViewModel(new ExcelDiffAdapter(), scheduler);
+        await viewModel.LoadAsync();
+        Assert.False(viewModel.HasError, viewModel.ErrorText);
+        var sheet = Assert.Single(viewModel.WorksheetTabs);
+        Assert.Equal(1, viewModel.DifferenceCount);
+        Assert.Equal(1, sheet.NavigableDifferenceCount);
+        viewModel.DisplayMode = DiffDisplayMode.DifferencesOnly;
+        var moved = Assert.Single(sheet.ScrollableRows);
+        Assert.Equal(DiffKind.Moved, moved.Kind);
+        Assert.Equal(count + 1, moved.BaseRowNumber);
+        Assert.Equal(2, moved.MineRowNumber);
+        Assert.Equal(moved.BaseCells[0].Text, moved.MineCells[0].Text);
+        Assert.NotNull(sheet.SelectedCell);
+        Assert.NotEqual(sheet.SelectedCell.BaseText, sheet.SelectedCell.MineText);
+        viewModel.DisplayMode = DiffDisplayMode.All;
+        Assert.Equal(count + 1, sheet.Rows.Count);
+
+        static void WriteRows(string path, IEnumerable<int> values)
+        {
+            MakeWorkbook(path, false, "id", "name");
+            using var document = SpreadsheetDocument.Open(path, true);
+            var worksheet = document.WorkbookPart!.WorksheetParts.Single().Worksheet!;
+            var data = worksheet.GetFirstChild<SheetData>()!;
+            uint index = 1;
+            foreach (var value in values)
+            {
+                index++;
+                data.Append(new Row(new Cell { CellReference = $"A{index}", CellValue = new CellValue(value) },
+                    new Cell
+                    {
+                        CellReference = $"B{index}",
+                        DataType = CellValues.InlineString,
+                        InlineString = new InlineString(new Text($"record-{value}"))
+                    })
+                { RowIndex = index });
+            }
+            worksheet.Save();
+        }
+    }
+
     [Fact]
     public async Task HiddenColumnChangeIsCountedNavigableAndReadableAsync()
     {

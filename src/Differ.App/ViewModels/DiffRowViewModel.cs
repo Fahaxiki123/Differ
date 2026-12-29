@@ -14,8 +14,14 @@ public sealed record DiffRowViewModel(
     string? SectionKey,
     int Depth)
 {
+    internal BinaryRowCache? BinaryCache { get; init; }
+    internal int BinaryIndex { get; init; }
+
+    public string OldValue { get => BinaryCache?.Get(BinaryIndex).OldText ?? field; init; } = OldValue;
+    public string NewValue { get => BinaryCache?.Get(BinaryIndex).NewText ?? field; init; } = NewValue;
+
     public IReadOnlyDictionary<string, string> Metadata { get; init; } =
-        new Dictionary<string, string>(StringComparer.Ordinal);
+        System.Collections.ObjectModel.ReadOnlyDictionary<string, string>.Empty;
 
     public string KindLabel => Localize(Kind);
 
@@ -27,7 +33,7 @@ public sealed record DiffRowViewModel(
     {
         get
         {
-            var valueLength = Math.Max(OldValue.Length, NewValue.Length);
+            var valueLength = BinaryCache?.GetTextLength(BinaryIndex) ?? Math.Max(OldValue.Length, NewValue.Length);
             return Math.Clamp(8d + (valueLength * 0.28d), 8d, 36d);
         }
     }

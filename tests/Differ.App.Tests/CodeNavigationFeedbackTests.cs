@@ -596,9 +596,16 @@ public sealed class CodeNavigationFeedbackTests
             Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
             PumpUntil(() => fixture.Script("!document.body.classList.contains('dark')") == "true");
             fixture.SetEditorVisibility(Visibility.Visible);
+            // Changing WPF Visibility returns before WebView2 resumes the page.
+            // Exercise Undo on the restored tab after its first real paint.
+            PumpUntil(() => fixture.Browser.IsVisible && fixture.Script("!document.hidden") == "true");
+            fixture.Script("window.restoredEditorPainted=false;requestAnimationFrame(()=>requestAnimationFrame(()=>window.restoredEditorPainted=true));");
+            PumpUntil(() => fixture.Script("window.restoredEditorPainted") == "true");
             Assert.Equal("true", fixture.Script("window.themeTestModel===modified"));
             Assert.Equal(priorState, fixture.Script(state));
             Assert.True(fixture.Owner.IsEditorDirty);
+            Assert.True(fixture.Owner.CanEditorUndo);
+            Assert.Equal("true", fixture.Script("modified.canUndo() && editMode"));
             fixture.Owner.UndoEditor();
             PumpUntil(() => fixture.Owner.EditorResultsCurrent && fixture.Owner.EditorSession.Text == string.Join('\n', after));
         });

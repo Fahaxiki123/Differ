@@ -24,6 +24,23 @@ public sealed record TextDiffRowViewModel(
     private static readonly char[] HeadingSeparators = [' ', '\u3000'];
     private WordRowStyleCache? _styleCache;
 
+    internal BinaryRowCache? BinaryCache { get; init; }
+    internal int BinaryIndex { get; init; }
+
+    public string OldText { get => BinaryCache?.Get(BinaryIndex).OldText ?? field; init; } = OldText;
+    public string NewText { get => BinaryCache?.Get(BinaryIndex).NewText ?? field; init; } = NewText;
+    public IReadOnlyList<InlineDiffSegment> OldSegments
+    {
+        get => BinaryCache?.Get(BinaryIndex).Inline.OldSegments ?? field;
+        init;
+    } = OldSegments;
+
+    public IReadOnlyList<InlineDiffSegment> NewSegments
+    {
+        get => BinaryCache?.Get(BinaryIndex).Inline.NewSegments ?? field;
+        init;
+    } = NewSegments;
+
     public bool IsCollapsed { get; init; }
 
     public int HiddenCount { get; init; }
@@ -47,7 +64,7 @@ public sealed record TextDiffRowViewModel(
     public int Depth { get; init; }
 
     public IReadOnlyDictionary<string, string> Metadata { get; init; } =
-        new Dictionary<string, string>(StringComparer.Ordinal);
+        System.Collections.ObjectModel.ReadOnlyDictionary<string, string>.Empty;
 
     public string KindLabel => DiffRowViewModel.Localize(Kind);
 

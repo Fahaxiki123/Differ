@@ -85,9 +85,14 @@ internal static class LogicalSpreadsheetComparer
                     .Select(column => column.OldColumn + " " + column.FieldName)),
                 string.Join(", ", columns.Where(column => column.NewColumn is not null).Select(column => column.NewColumn + " " + column.FieldName)), null, null));
         if (matches.Any(row => row.Match.Kind == DiffKind.Moved))
+        {
+            var (before, after) = SpreadsheetDiffEngine.FormatRowOrder(matches
+                .Select(row => row.Match)
+                .Where(match => !match.IsHeader && match.OldRow.HasValue && match.NewRow.HasValue)
+                .Select(match => (match.OldRow!.Value, match.NewRow!.Value, match.Kind == DiffKind.Moved)), cancellationToken);
             nodes.Add(StructureNode($"row-order:{sheet}", sheet, ExcelStrings.MappingRecordOrderLabel, DiffKind.Moved,
-                string.Join(", ", matches.Where(row => row.Match.Kind == DiffKind.Moved).Take(40).Select(row => row.Match.OldRow)),
-                string.Join(", ", matches.Where(row => row.Match.Kind == DiffKind.Moved).Take(40).Select(row => row.Match.NewRow)), null, null));
+                before, after, null, null));
+        }
 
         for (var rowIndex = 0; rowIndex < matches.Count; rowIndex++)
         {

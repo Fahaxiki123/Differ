@@ -4,17 +4,30 @@
 
 ## 下载
 
-**[下载 Differ 0.23.0 正式版 · Windows x64](https://github.com/Fahaxiki123/Differ/releases/download/v0.23.0/Differ-0.23.0-win-x64-Setup.exe)**
+**[下载 Differ 0.23.1 正式版 · Windows x64](https://github.com/Fahaxiki123/Differ/releases/download/v0.23.1/Differ-0.23.1-win-x64-Setup.exe)**
 
-[发布说明](https://github.com/Fahaxiki123/Differ/releases/tag/v0.23.0) · [SHA-256 校验文件](https://github.com/Fahaxiki123/Differ/releases/download/v0.23.0/Differ-0.23.0-win-x64-Setup.exe.sha256) · [对应源码](https://github.com/Fahaxiki123/Differ/tree/v0.23.0) · [最新稳定版入口](https://github.com/Fahaxiki123/Differ/releases/latest)
+[发布说明](https://github.com/Fahaxiki123/Differ/releases/tag/v0.23.1) · [SHA-256 校验文件](https://github.com/Fahaxiki123/Differ/releases/download/v0.23.1/Differ-0.23.1-win-x64-Setup.exe.sha256) · [对应源码](https://github.com/Fahaxiki123/Differ/tree/v0.23.1) · [最新稳定版入口](https://github.com/Fahaxiki123/Differ/releases/latest)
 
 安装包内含 .NET 10 和 WebView2 离线运行组件，无需安装 Office。安装包未做数字签名。
+
+### 0.23.1 更新（2026-12-29）
+
+**移动一行，能更快看出到底动了哪一行。** 在 3,000 行的 Excel 样例中，把末行移到开头后，选择「仅差异」就能看到这一条记录，左右两侧仍显示各自的原始行号。
+
+- **CSV 和 Word 表格**　修复大表重排可能被误报成数千行增删的问题。CSV 指定有效的唯一关键列后，单纯调序也会单独提示。
+- **二进制文件**　相同的重复数据不再整片标成修改。十六进制内容和高亮按需生成，仍可查看、复制和导出完整差异。
+- **打开大文件**　创建快照前会检查大小和磁盘空间。准备时间较长时可以点击「取消」或按 Esc。Excel 读取时会累计检查各工作表的单元格总量。
+- **安装更新**　每次启动安装程序前都会重新核对 SHA-256，包括取消后再次安装的情况。
+
+**从 0.23.0 升级**　关闭 Differ 后运行新版安装包即可保留现有 SVN 绑定和个人设置，无需重新勾选集成选项。
+
+[完整发布说明](https://github.com/Fahaxiki123/Differ/releases/tag/v0.23.1) · [与 0.23.0 比较](https://github.com/Fahaxiki123/Differ/compare/v0.23.0...v0.23.1)
 
 ### 0.23.0 更新（2026-12-28）
 
 在 TortoiseSVN 提交窗口双击新增的 Excel 时，文件类型和加锁属性现在可以和表格内容显示在同一个标签中。点击右下角的 **SVN 属性**，就能展开原值和当前值。属性默认收起，不计入正文差异数。没有属性变化时，入口自动隐藏。
 
-**从旧版升级**　安装后打开 Differ，点击一次 **安装到 TortoiseSVN**，同时绑定文件和属性差异查看器。也可以在安装器里勾选 **设为 TortoiseSVN 文件和属性差异查看器**。已经绑定两项的用户无需重复操作。直接升级会保留原设置，不会自动接管属性差异。
+**从 0.23.0 之前的版本升级并启用属性差异**　安装后打开 Differ，点击一次 **安装到 TortoiseSVN**，同时绑定文件和属性差异查看器。也可以在安装器里勾选 **设为 TortoiseSVN 文件和属性差异查看器**。已经绑定两项的用户无需重复操作。直接升级会保留原设置，不会自动接管属性差异。
 
 只比较属性、比较目录或无法确认对应文件时，Differ 会打开独立的只读窗口。详见[安装与恢复说明](docs/INSTALLATION.md)。
 
@@ -67,13 +80,13 @@ Differ 不扫描工作副本、不维护提交文件列表，也不执行提交�
 - 界面使用中性灰/石墨双主题、紧凑标签与工具栏、右侧差异导航轨；文本详情首次默认折叠，Excel 首次紧凑展开，用户选择与旧详情高度会保留。
 - TortoiseSVN 两侧显示名称和修订信息。
 
-后续 TortoiseSVN 调用会先保存独立的 BASE/MINE 会话快照，再把请求交给已经运行的主窗口，避免 TortoiseSVN 清理临时 BASE 后导致已打开标签失效。
+后续 TortoiseSVN 调用会先保存独立的 BASE/MINE 会话快照，再把请求交给已经运行的主窗口，避免 TortoiseSVN 清理临时 BASE 后导致已打开标签失效。0.23.1 起，准备快照超过 800 毫秒时可按 Esc 或点击取消，已打开的标签不受影响。
 
 ## 快捷键
 
 右侧差异导航轨可悬停查看双侧内容，单击或拖动定位，滚轮滚动正文；可视范围会随正文滚动变化。显示范围提供“全部内容 / 仅差异 / 差异上下文”，上下文模式保留变化前后 3 行，点击折叠提示可展开。
 
-Excel/CSV 可在更多菜单的高级规则中指定关键列，例如 `A` 或 `A,C`。Excel 空键/重复键只局部降级，已确认的唯一键保持对应；CSV继续兼容原有对齐。Excel可在工作表规则中配置字段行、辅助行、数据起始、人工列对应、组合键与冻结列。当前规则与尚未应用的修改会明确显示；可在菜单中保存为该格式的预设，或恢复默认。
+Excel/CSV 可在更多菜单的高级规则中指定关键列，例如 `A` 或 `A,C`。Excel 空键/重复键只局部降级，已确认的唯一键保持对应；CSV 使用有效的唯一键时保留 BASE 的阅读顺序，并单独报告记录重排。Excel可在工作表规则中配置字段行、辅助行、数据起始、人工列对应、组合键与冻结列。当前规则与尚未应用的修改会明确显示；可在菜单中保存为该格式的预设，或恢复默认。
 
 “更多操作”提供字体缩放、标签管理、当前差异 HTML 报告和选中内容导出。缩放、窗口位置尺寸和底部详情高度保存在本机；导出不会覆盖原件或活动快照。
 
@@ -155,14 +168,15 @@ pwsh -NoProfile -File .\scripts\publish.ps1
 
 从GitHub克隆后的依赖、源码边界与构建步骤见 [干净源码构建说明](docs/BUILDING.md)。默认测试不需要原始业务文档。
 
-复现正式安装包，请从 [v0.21.20 源码](https://github.com/Fahaxiki123/Differ/tree/v0.21.20) 构建，或在干净检出中执行 `git switch --detach v0.21.20` 后运行：
+要构建对应的正式版，请使用 [v0.23.1 源码](https://github.com/Fahaxiki123/Differ/tree/v0.23.1)，在干净检出中运行以下命令。最后一步需要事先备齐[离线安装器的构建输入](installer/README.md)。
 
-```powershell
-dotnet restore
-dotnet build .\Differ.sln -c Release
-dotnet test .\Differ.sln -c Release
-dotnet format .\Differ.sln --verify-no-changes
-```
+~~~powershell
+git fetch origin --tags
+git switch --detach v0.23.1
+pwsh -NoProfile -File scripts/verify-and-clean.ps1
+pwsh -NoProfile -File scripts/publish.ps1
+pwsh -NoProfile -File scripts/build-installer.ps1
+~~~
 
 项目长期规范见 [`docs/DEVELOPMENT_SPEC.md`](docs/DEVELOPMENT_SPEC.md)。
 

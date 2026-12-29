@@ -19,13 +19,14 @@ public static class SequenceAligner
 {
     // A quadratic LCS matrix is useful for small edits, but becomes both slow
     // and memory hungry for real-world workbooks and long documents. Large
-    // inputs use the linear anchor path below after common edges are removed.
+    // inputs use the linear-space anchor path below after common edges are removed.
     public static IReadOnlyList<SequenceMatch<T>> Align<T>(
         IReadOnlyList<T> oldItems,
         IReadOnlyList<T> newItems,
         Func<T, string> keySelector,
         Func<T, T, double>? similarity = null,
-        double replacementThreshold = 0.2)
+        double replacementThreshold = 0.2,
+        CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(oldItems);
         ArgumentNullException.ThrowIfNull(newItems);
@@ -34,23 +35,77 @@ public static class SequenceAligner
         // Materialize keys once. The previous implementation called the key
         // selector inside every LCS matrix comparison; for Word this meant
         // normalizing the same paragraph thousands of times.
-        var oldKeys = oldItems.Select(keySelector).ToArray();
-        var newKeys = newItems.Select(keySelector).ToArray();
-        var raw = BuildRawMatches(oldItems, newItems, oldKeys, newKeys);
-        return PairReplacements(raw, similarity, replacementThreshold);
+        var oldKeys = Keys(oldItems);
+        var newKeys = Keys(newItems);
+        var raw = BuildRawMatches(oldItems, newItems, oldKeys, newKeys, cancellationToken);
+        return PairReplacements(raw, oldKeys, newKeys, similarity, replacementThreshold, cancellationToken);
+
+        string[] Keys(IReadOnlyList<T> items)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var keys = new string[items.Count];
+            for (var index = 0; index < keys.Length; index++)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                keys[index] = keySelector(items[index]);
+            }
+            return keys;
+        }
+    }
+
+    /// <summary>
+    /// Marks a longest strictly increasing subsequence in source order.
+    /// Entries outside it cannot be retained without crossing a matched pair.
+    /// </summary>
+    public static bool[] LongestIncreasingSubsequenceMask(
+        IReadOnlyList<int> values,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(values);
+        cancellationToken.ThrowIfCancellationRequested();
+        var tails = new int[values.Count];
+        var previous = new int[values.Count];
+        var length = 0;
+        for (var index = 0; index < values.Count; index++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var low = 0;
+            var high = length;
+            while (low < high)
+            {
+                var middle = low + (high - low) / 2;
+                if (values[tails[middle]] < values[index]) low = middle + 1;
+                else high = middle;
+            }
+
+            previous[index] = low == 0 ? -1 : tails[low - 1];
+            tails[low] = index;
+            if (low == length) length++;
+        }
+
+        var selected = new bool[values.Count];
+        for (var index = length == 0 ? -1 : tails[length - 1]; index >= 0; index = previous[index])
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            selected[index] = true;
+        }
+        return selected;
     }
 
     private static List<SequenceMatch<T>> BuildRawMatches<T>(
         IReadOnlyList<T> oldItems,
         IReadOnlyList<T> newItems,
         string[] oldKeys,
-        string[] newKeys)
+        string[] newKeys,
+        CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         var prefixLength = 0;
         while (prefixLength < oldKeys.Length
             && prefixLength < newKeys.Length
             && KeysEqual(oldKeys[prefixLength], newKeys[prefixLength]))
         {
+            cancellationToken.ThrowIfCancellationRequested();
             prefixLength++;
         }
 
@@ -61,6 +116,7 @@ public static class SequenceAligner
                 oldKeys[oldKeys.Length - suffixLength - 1],
                 newKeys[newKeys.Length - suffixLength - 1]))
         {
+            cancellationToken.ThrowIfCancellationRequested();
             suffixLength++;
         }
 
@@ -71,6 +127,7 @@ public static class SequenceAligner
 
         for (var index = 0; index < prefixLength; index++)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             result.Add(EqualMatch(
                 oldItems[index],
                 newItems[index],
@@ -82,7 +139,12 @@ public static class SequenceAligner
         {
             var matrixCells = (long)(oldMiddleCount + 1)
                 * (newMiddleCount + 1);
-            if (matrixCells <= DiffPerformanceOptions.MaximumSequenceMatrixCells)
+            if (oldMiddleCount == 0 || newMiddleCount == 0)
+            {
+                AppendUnmatched(result, oldItems, newItems, prefixLength, oldMiddleCount,
+                    prefixLength, newMiddleCount, cancellationToken);
+            }
+            else if (matrixCells <= DiffPerformanceOptions.MaximumSequenceMatrixCells)
             {
                 var lcs = BuildLcs(
                     oldKeys,
@@ -90,7 +152,8 @@ public static class SequenceAligner
                     prefixLength,
                     prefixLength,
                     oldMiddleCount,
-                    newMiddleCount);
+                    newMiddleCount,
+                    cancellationToken);
                 result.AddRange(Backtrack(
                     oldItems,
                     newItems,
@@ -100,11 +163,13 @@ public static class SequenceAligner
                     prefixLength,
                     oldMiddleCount,
                     newMiddleCount,
-                    lcs));
+                    lcs,
+                    cancellationToken));
             }
             else
             {
-                result.AddRange(AlignLarge(
+                AppendLarge(
+                    result,
                     oldItems,
                     newItems,
                     oldKeys,
@@ -112,12 +177,14 @@ public static class SequenceAligner
                     prefixLength,
                     prefixLength,
                     oldMiddleCount,
-                    newMiddleCount));
+                    newMiddleCount,
+                    cancellationToken);
             }
         }
 
         for (var index = 0; index < suffixLength; index++)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             var oldIndex = oldKeys.Length - suffixLength + index;
             var newIndex = newKeys.Length - suffixLength + index;
             result.Add(EqualMatch(
@@ -136,13 +203,16 @@ public static class SequenceAligner
         int oldOffset,
         int newOffset,
         int oldCount,
-        int newCount)
+        int newCount,
+        CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         var table = new int[oldCount + 1, newCount + 1];
         for (var oldIndex = oldCount - 1; oldIndex >= 0; oldIndex--)
         {
             for (var newIndex = newCount - 1; newIndex >= 0; newIndex--)
             {
+                if ((newIndex & 255) == 0) cancellationToken.ThrowIfCancellationRequested();
                 table[oldIndex, newIndex] = KeysEqual(
                     oldKeys[oldOffset + oldIndex],
                     newKeys[newOffset + newIndex])
@@ -165,7 +235,8 @@ public static class SequenceAligner
         int newOffset,
         int oldCount,
         int newCount,
-        int[,] lcs)
+        int[,] lcs,
+        CancellationToken cancellationToken)
     {
         var result = new List<SequenceMatch<T>>();
         var oldIndex = 0;
@@ -173,6 +244,7 @@ public static class SequenceAligner
 
         while (oldIndex < oldCount && newIndex < newCount)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             if (KeysEqual(
                 oldKeys[oldOffset + oldIndex],
                 newKeys[newOffset + newIndex]))
@@ -207,32 +279,14 @@ public static class SequenceAligner
             }
         }
 
-        while (oldIndex < oldCount)
-        {
-            result.Add(new SequenceMatch<T>(
-                SequenceMatchKind.Deleted,
-                oldItems[oldOffset + oldIndex],
-                default,
-                oldOffset + oldIndex,
-                null));
-            oldIndex++;
-        }
-
-        while (newIndex < newCount)
-        {
-            result.Add(new SequenceMatch<T>(
-                SequenceMatchKind.Added,
-                default,
-                newItems[newOffset + newIndex],
-                null,
-                newOffset + newIndex));
-            newIndex++;
-        }
-
+        AppendUnmatched(result, oldItems, newItems,
+            oldOffset + oldIndex, oldCount - oldIndex,
+            newOffset + newIndex, newCount - newIndex, cancellationToken);
         return result;
     }
 
-    private static List<SequenceMatch<T>> AlignLarge<T>(
+    private static void AppendLarge<T>(
+        List<SequenceMatch<T>> result,
         IReadOnlyList<T> oldItems,
         IReadOnlyList<T> newItems,
         string[] oldKeys,
@@ -240,77 +294,81 @@ public static class SequenceAligner
         int oldOffset,
         int newOffset,
         int oldCount,
-        int newCount)
+        int newCount,
+        CancellationToken cancellationToken)
     {
-        // Unique keys are safe anchors: matching them in monotonic order
-        // preserves the document order while avoiding a quadratic matrix.
-        var oldKeyCounts = new Dictionary<string, int>(StringComparer.Ordinal);
+        // A single dictionary is sufficient: only keys unique on the left
+        // can become anchors, and only those need tracking on the right.
+        var oldPositions = new Dictionary<string, int>(StringComparer.Ordinal);
         for (var index = 0; index < oldCount; index++)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             var key = oldKeys[oldOffset + index];
-            oldKeyCounts[key] = oldKeyCounts.TryGetValue(key, out var count)
-                ? count + 1
-                : 1;
+            if (!oldPositions.TryAdd(key, index)) oldPositions[key] = -1;
         }
 
-        var oldUniquePositions = new Dictionary<string, int>(
-            StringComparer.Ordinal);
+        // Zero means missing, -1 repeated and a positive value is one-based.
+        var newPositions = new int[oldCount];
+        for (var index = 0; index < newCount; index++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (oldPositions.TryGetValue(newKeys[newOffset + index], out var oldIndex) && oldIndex >= 0)
+                newPositions[oldIndex] = newPositions[oldIndex] == 0 ? index + 1 : -1;
+        }
+
+        var candidates = new List<int>();
         for (var index = 0; index < oldCount; index++)
         {
-            var key = oldKeys[oldOffset + index];
-            if (oldKeyCounts[key] == 1)
+            cancellationToken.ThrowIfCancellationRequested();
+            if (newPositions[index] > 0) candidates.Add(newPositions[index] - 1);
+        }
+
+        // A moved first/last record must not crowd out all other matches.
+        var selected = LongestIncreasingSubsequenceMask(candidates, cancellationToken);
+        var oldStart = oldOffset;
+        var newStart = newOffset;
+        var candidate = 0;
+        for (var index = 0; index < oldCount; index++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (newPositions[index] <= 0 || !selected[candidate++]) continue;
+            var oldIndex = oldOffset + index;
+            var newIndex = newOffset + newPositions[index] - 1;
+            AppendGap(oldStart, oldIndex, newStart, newIndex);
+            result.Add(EqualMatch(oldItems[oldIndex], newItems[newIndex], oldIndex, newIndex));
+            oldStart = oldIndex + 1;
+            newStart = newIndex + 1;
+        }
+
+        AppendGap(oldStart, oldOffset + oldCount, newStart, newOffset + newCount);
+
+        void AppendGap(int left, int leftEnd, int right, int rightEnd)
+        {
+            // An insertion near a repeated run can shift its entire interior.
+            // Recover the two exact edges of this gap without another matrix.
+            while (left < leftEnd && right < rightEnd && KeysEqual(oldKeys[left], newKeys[right]))
             {
-                oldUniquePositions[key] = index;
+                cancellationToken.ThrowIfCancellationRequested();
+                result.Add(EqualMatch(oldItems[left], newItems[right], left, right));
+                left++;
+                right++;
+            }
+            var tail = 0;
+            while (leftEnd - tail > left && rightEnd - tail > right
+                && KeysEqual(oldKeys[leftEnd - tail - 1], newKeys[rightEnd - tail - 1]))
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                tail++;
+            }
+            AppendUnmatched(result, oldItems, newItems, left, leftEnd - left - tail,
+                right, rightEnd - right - tail, cancellationToken);
+            for (; tail > 0; tail--)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                result.Add(EqualMatch(oldItems[leftEnd - tail], newItems[rightEnd - tail],
+                    leftEnd - tail, rightEnd - tail));
             }
         }
-
-        var anchors = new List<(int OldIndex, int NewIndex)>();
-        var lastOldIndex = -1;
-        for (var newIndex = 0; newIndex < newCount; newIndex++)
-        {
-            var key = newKeys[newOffset + newIndex];
-            if (!oldUniquePositions.TryGetValue(key, out var oldIndex)
-                || oldIndex <= lastOldIndex)
-            {
-                continue;
-            }
-
-            anchors.Add((oldIndex, newIndex));
-            lastOldIndex = oldIndex;
-        }
-
-        var result = new List<SequenceMatch<T>>(
-            oldCount + newCount);
-        var previousOld = 0;
-        var previousNew = 0;
-        foreach (var anchor in anchors)
-        {
-            AppendUnmatched(
-                result,
-                oldItems,
-                newItems,
-                oldOffset + previousOld,
-                anchor.OldIndex - previousOld,
-                newOffset + previousNew,
-                anchor.NewIndex - previousNew);
-            result.Add(EqualMatch(
-                oldItems[oldOffset + anchor.OldIndex],
-                newItems[newOffset + anchor.NewIndex],
-                oldOffset + anchor.OldIndex,
-                newOffset + anchor.NewIndex));
-            previousOld = anchor.OldIndex + 1;
-            previousNew = anchor.NewIndex + 1;
-        }
-
-        AppendUnmatched(
-            result,
-            oldItems,
-            newItems,
-            oldOffset + previousOld,
-            oldCount - previousOld,
-            newOffset + previousNew,
-            newCount - previousNew);
-        return result;
     }
 
     private static void AppendUnmatched<T>(
@@ -320,10 +378,12 @@ public static class SequenceAligner
         int oldStart,
         int oldCount,
         int newStart,
-        int newCount)
+        int newCount,
+        CancellationToken cancellationToken)
     {
         for (var index = 0; index < oldCount; index++)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             result.Add(new SequenceMatch<T>(
                 SequenceMatchKind.Deleted,
                 oldItems[oldStart + index],
@@ -334,6 +394,7 @@ public static class SequenceAligner
 
         for (var index = 0; index < newCount; index++)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             result.Add(new SequenceMatch<T>(
                 SequenceMatchKind.Added,
                 default,
@@ -364,14 +425,18 @@ public static class SequenceAligner
 
     private static List<SequenceMatch<T>> PairReplacements<T>(
         List<SequenceMatch<T>> raw,
+        string[] oldKeys,
+        string[] newKeys,
         Func<T, T, double>? similarity,
-        double replacementThreshold)
+        double replacementThreshold,
+        CancellationToken cancellationToken)
     {
         var result = new List<SequenceMatch<T>>(raw.Count);
         var index = 0;
 
         while (index < raw.Count)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             if (raw[index].Kind == SequenceMatchKind.Equal)
             {
                 result.Add(raw[index]);
@@ -379,21 +444,32 @@ public static class SequenceAligner
                 continue;
             }
 
-            var run = new List<SequenceMatch<T>>();
+            var deleted = new List<SequenceMatch<T>>();
+            var added = new List<SequenceMatch<T>>();
             while (index < raw.Count && raw[index].Kind != SequenceMatchKind.Equal)
             {
-                run.Add(raw[index]);
-                index++;
+                cancellationToken.ThrowIfCancellationRequested();
+                var match = raw[index++];
+                if (match.Kind == SequenceMatchKind.Deleted) deleted.Add(match);
+                else added.Add(match);
             }
 
-            var deleted = run.Where(item => item.Kind == SequenceMatchKind.Deleted).ToList();
-            var added = run.Where(item => item.Kind == SequenceMatchKind.Added).ToList();
             var pairs = Math.Min(deleted.Count, added.Count);
 
             for (var pairIndex = 0; pairIndex < pairs; pairIndex++)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 var oldItem = deleted[pairIndex].OldItem!;
                 var newItem = added[pairIndex].NewItem!;
+                // Repeated keys are deliberately excluded from the anchors.
+                // A paired row can still match exactly (e.g. zero-filled blocks).
+                var oldIndex = deleted[pairIndex].OldIndex!.Value;
+                var newIndex = added[pairIndex].NewIndex!.Value;
+                if (KeysEqual(oldKeys[oldIndex], newKeys[newIndex]))
+                {
+                    result.Add(EqualMatch(oldItem, newItem, oldIndex, newIndex));
+                    continue;
+                }
                 var score = similarity?.Invoke(oldItem, newItem) ?? 1;
                 if (score >= replacementThreshold)
                 {
@@ -401,8 +477,8 @@ public static class SequenceAligner
                         SequenceMatchKind.Modified,
                         oldItem,
                         newItem,
-                        deleted[pairIndex].OldIndex,
-                        added[pairIndex].NewIndex));
+                        oldIndex,
+                        newIndex));
                 }
                 else
                 {
@@ -411,10 +487,15 @@ public static class SequenceAligner
                 }
             }
 
-            result.AddRange(deleted.Skip(pairs));
-            result.AddRange(added.Skip(pairs));
+            var remainder = deleted.Count > pairs ? deleted : added;
+            for (var remaining = pairs; remaining < remainder.Count; remaining++)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                result.Add(remainder[remaining]);
+            }
         }
 
+        cancellationToken.ThrowIfCancellationRequested();
         return result;
     }
 }

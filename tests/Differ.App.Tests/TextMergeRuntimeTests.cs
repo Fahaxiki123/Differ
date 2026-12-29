@@ -48,6 +48,12 @@ public sealed class TextMergeRuntimeTests
                 fixture.Window.SendTheme();
                 PumpUntil(() => Script(browser, "mergeThemeRoot.style.colorScheme==='dark'") == "true");
                 ToggleBase(browser, true);
+                // Monaco measures long non-ASCII lines asynchronously. Wait until the
+                // requested horizontal offset is reachable in all four panes.
+                PumpUntil(() => Script(browser, """
+                    !sourceLayoutChanging && document.fonts.status === 'loaded' &&
+                    Object.values(editors).every(e => e.getScrollWidth() >= e.getLayoutInfo().contentWidth + 90)
+                    """) == "true");
                 Script(browser, """
                     editors.result.setSelection(new monaco.Selection(14, 3, 14, 9));
                     editors.result.setScrollPosition({scrollTop: 192, scrollLeft: 90});
@@ -62,6 +68,11 @@ public sealed class TextMergeRuntimeTests
                     """);
                 Settle(browser);
                 PumpUntil(() => Script(browser, "!!readMergeToken()") == "true");
+                Assert.Equal("true", Script(browser, """
+                    editors.result.getScrollTop() === 192 && editors.result.getScrollLeft() === 90 &&
+                    editors.mine.getScrollTop() === 144 &&
+                    editors.result.getSelection().equalsSelection(new monaco.Selection(14, 3, 14, 9))
+                    """));
                 Script(browser, """
                     window.testMergeModels = Object.values(models);
                     window.testMergeVersions = testMergeModels.map(model => model.getAlternativeVersionId());
@@ -106,11 +117,24 @@ public sealed class TextMergeRuntimeTests
                     startMergeThemeMotion({id: 303, startedAt: Date.now() - 560});
                     """);
                 PumpUntil(() => Script(browser, "mergeThemeMotion===null") == "true");
-                Assert.Equal("true", Script(browser, """
-                    mergeMistCanvas.hidden && !document.querySelector('.differ-merge-token-colors') &&
-                    readMergePalette().background === testLightPalette.background && readMergeView() === testMergeView &&
-                    Object.values(models).every((model, i) => model === testMergeModels[i] && model.getAlternativeVersionId() === testMergeVersions[i])
+                using var final = JsonDocument.Parse(Script(browser, """
+                    ({
+                        hidden: mergeMistCanvas.hidden,
+                        clean: !document.querySelector('.differ-merge-token-colors'),
+                        expectedColor: testLightPalette.background,
+                        actualColor: readMergePalette().background,
+                        before: testMergeView,
+                        after: readMergeView(),
+                        sameModels: Object.values(models).every((model, i) => model === testMergeModels[i] &&
+                            model.getAlternativeVersionId() === testMergeVersions[i])
+                    })
                     """));
+                var status = final.RootElement;
+                Assert.True(status.GetProperty("hidden").GetBoolean());
+                Assert.True(status.GetProperty("clean").GetBoolean());
+                Assert.Equal(status.GetProperty("expectedColor").GetString(), status.GetProperty("actualColor").GetString());
+                Assert.Equal(status.GetProperty("before").GetString(), status.GetProperty("after").GetString());
+                Assert.True(status.GetProperty("sameModels").GetBoolean());
                 Assert.Equal(version, fixture.Session.Version);
                 Assert.Equal(text, fixture.Session.ResultText);
             }

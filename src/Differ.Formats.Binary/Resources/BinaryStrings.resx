@@ -5,4 +5,5 @@
   <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value></resheader>
   <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value></resheader>
   <data name="FileTooLargeFormat" xml:space="preserve"><value>二进制文件过大：当前 {0:N0} 字节，超过 {1:N0} 字节的比较上限，无法载入。</value></data>
+  <data name="ByteRowFormat" xml:space="preserve"><value>字节行 {0}</value></data>
 </root>

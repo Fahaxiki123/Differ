@@ -747,6 +747,17 @@ function finishThemeColors(complete = true) {
     scheduleDifferenceRailRepaint();
 }
 
+function primeVisibleSyntax(editor) {
+    const model = editor.getModel();
+    if (!model || model.getLanguageId() === "plaintext") return;
+    const ranges = editor.getVisibleRanges();
+    const last = ranges[ranges.length - 1]?.endLineNumber;
+    // The public colorizer tokenizes from the start of the model up to this
+    // line. Bound both work dimensions and keep normal async rendering beyond.
+    if (!last || last > 512 || model.getOffsetAt({ lineNumber: last, column: model.getLineMaxColumn(last) }) > 65536) return;
+    monaco.editor.colorizeModelLine(model, last);
+}
+
 function applyThemeTransition(message) {
     const prepared = message.mist?.waitForStart === true;
     const elapsed = prepared ? 0 : message.mist ? performance.timeOrigin + performance.now() - message.mist.startedAt : 680;
@@ -774,6 +785,10 @@ function applyThemeTransition(message) {
     }
     setTheme(message);
     if (animated) {
+        // Switching Monaco themes invalidates tokens. A repaint before the
+        // background tokenizer runs would briefly turn keywords into mtk1.
+        primeVisibleSyntax(left);
+        primeVisibleSyntax(right);
         setThemeSyntaxTarget(syntaxSource);
         themeColorStart = prepared ? Infinity : message.mist.startedAt - performance.timeOrigin;
         renderThemeColors(performance.now());

@@ -10,7 +10,8 @@
   <data name="AdapterSheetEmptyFormat" xml:space="preserve"><value>工作表“{0}”内容为空。</value></data>
   <data name="AdapterFormulaWarning" xml:space="preserve"><value>公式按公式文本和已保存缓存值比较，Differ 不会重新计算工作簿。</value></data>
   <data name="AdapterFormulaDetailsFormat" xml:space="preserve"><value>={0}  [缓存值: {1}]</value></data>
-  <data name="AdapterGridLimit" xml:space="preserve"><value>工作表有效区域超出比较资源预算（最多 100,000 行、16,384 列，全部工作表合计 1,000,000 个对齐单元格）。请将需要审阅的区域另存为较小工作簿后重试；原文件未修改。</value></data>
+  <data name="AdapterGridLimit" xml:space="preserve"><value>工作表有效区域超出比较资源预算（最多 100,000 行、16,384 列，每份文件读取的单元格和最终对齐的网格分别限 1,000,000 格，跨工作表累计）。请将需要审阅的区域另存为较小工作簿后重试。原文件未修改。</value></data>
+  <data name="AdapterSharedStringLimit" xml:space="preserve"><value>工作簿的共享字符串超出比较资源预算（最多 1,000,000 条、33,554,432 个 UTF-16 代码单元）。请精简文字或另存为较小工作簿后重试。原文件未修改。</value></data>
   <data name="AdapterInvalidAddress" xml:space="preserve"><value>工作表包含无效或重复的单元格地址，无法可靠恢复原始网格。请用 Excel 检查文件并另存副本后重试。</value></data>
   <data name="AdapterSharedFormulaInvalid" xml:space="preserve"><value>工作表包含缺少主项、引用范围无效或无法可靠展开的公式。请用 Excel 重新保存副本后重试；Differ 未计算或修改公式。</value></data>
   <data name="AdapterSharedStringInvalid" xml:space="preserve"><value>工作表的共享字符串引用无效，无法可靠读取单元格文字。请用 Excel 检查文件并另存副本后重试。</value></data>

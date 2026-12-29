@@ -60,12 +60,29 @@ try {
     $result = Invoke-Verifier $root $logs
     Assert-True ($result.Code -eq 0) "Successful verification fixture failed: $($result.Stderr)"
     $summary = Get-Content (Join-Path $logs 'summary.json') -Raw | ConvertFrom-Json
-    Assert-True (($summary.Steps.Name -join ',') -eq 'build,test,format,cleanup-apply,cleanup-check') 'Required step order changed.'
+    Assert-True (($summary.Steps.Name -join ',') -eq 'restore,build,test,format,cleanup-apply,cleanup-check') 'Required step order changed.'
     Assert-True ($summary.Success -and -not (Test-Path (Join-Path $root 'src\Example\bin'))) 'Successful run did not clean outputs.'
     Assert-True ((Get-Content (Join-Path $logs 'test.log') -Raw).Contains('--results-directory')) 'Tests did not receive external results path.'
+    Assert-True ((Get-Content (Join-Path $logs 'restore.log') -Raw).Contains('--locked-mode')) 'Restore must respect committed dependency locks.'
+    Assert-True ((Get-Content (Join-Path $logs 'build.log') -Raw).Contains('--no-restore')) 'Build must reuse the locked restore.'
     $results.Add('Success executes all required commands and reentrant-lock cleanup in order')
 
-    foreach ($step in @('build', 'test', 'format')) {
+    $checker = Join-Path $PSScriptRoot 'check-restore-audit.ps1'
+    $audit = Join-Path $temporary 'audit.log'
+    $existing = "warning NU1902: Package 'SixLabors.ImageSharp' 2.1.10 has an advisory https://github.com/advisories/GHSA-gwg2-r3hj-4w44"
+    $existing | Set-Content -LiteralPath $audit
+    & $checker -RestoreLog $audit
+    foreach ($unexpected in @($existing.Replace('gwg2', 'new1'), $existing.Replace('2.1.10', '2.1.101'),
+        $existing.Replace('NU1902', 'NU1903'), $existing.Replace('SixLabors', 'Other'), 'warning NU1900: Audit unavailable')) {
+        $unexpected | Set-Content -LiteralPath $audit
+        $rejected = $false
+        try { & $checker -RestoreLog $audit }
+        catch { $rejected = $true }
+        Assert-True $rejected "Unexpected advisory accepted: $unexpected"
+    }
+    $results.Add('Audit baseline checks exact package, version, severity and advisory; missing audit fails')
+
+    foreach ($step in @('restore', 'build', 'test', 'format')) {
         $root = New-Fixture ('fail-' + $step) $step
         $logs = Join-Path $ReportDirectory ('fail-' + $step)
         $result = Invoke-Verifier $root $logs

@@ -2,6 +2,7 @@ using System.Globalization;
 using Differ.Core.Abstractions;
 using Differ.Core.Diagnostics;
 using Differ.Core.Models;
+using NPOI.HSSF.Record;
 using NPOI.HSSF.UserModel;
 using NPOI.SS.UserModel;
 
@@ -14,6 +15,8 @@ namespace Differ.Formats.Excel;
 /// </summary>
 public sealed class XlsDiffAdapter : IFileDiffAdapter
 {
+    internal WorkbookReadLimits ReadLimits { get; init; } = new();
+
     public FileKind FileKind => FileKind.Excel;
 
     public bool CanHandle(string path)
@@ -60,7 +63,7 @@ public sealed class XlsDiffAdapter : IFileDiffAdapter
         };
     }
 
-    private static Task<ExcelLogicalWorkbook> ExtractAsync(
+    private Task<ExcelLogicalWorkbook> ExtractAsync(
         string? path,
         bool compareFormatting,
         CancellationToken cancellationToken)
@@ -84,6 +87,20 @@ public sealed class XlsDiffAdapter : IFileDiffAdapter
                     bufferSize: 128 * 1024,
                     FileOptions.Asynchronous | FileOptions.SequentialScan);
                 using var workbook = new HSSFWorkbook(stream);
+                var budget = new WorkbookReadBudget(ReadLimits);
+                // HSSF loads the BIFF workbook before exposing its records. Check
+                // actual SST entries before copying any data to our own model.
+                if (workbook.Workbook.FindFirstRecordBySid(SSTRecord.sid) is SSTRecord strings)
+                {
+                    var entries = strings.GetStrings();
+                    while (entries.MoveNext())
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
+                        budget.AddSharedString();
+                        budget.AddSharedCharacters(((UnicodeString)entries.Current!).String.Length);
+                    }
+                }
+
                 var sheets = new List<ExcelSheet>(workbook.NumberOfSheets);
                 var hasFormulas = false;
 
@@ -95,6 +112,7 @@ public sealed class XlsDiffAdapter : IFileDiffAdapter
                         sheetIndex + 1,
                         workbook.GetSheetAt(sheetIndex),
                         workbook,
+                        budget,
                         compareFormatting,
                         ref hasFormulas,
                         cancellationToken);
@@ -111,6 +129,7 @@ public sealed class XlsDiffAdapter : IFileDiffAdapter
         int index,
         ISheet sheet,
         HSSFWorkbook workbook,
+        WorkbookReadBudget budget,
         bool compareFormatting,
         ref bool hasFormulas,
         CancellationToken cancellationToken)
@@ -120,7 +139,6 @@ public sealed class XlsDiffAdapter : IFileDiffAdapter
         var styles = new Dictionary<short, string>();
         var defaultStyle = compareFormatting
             ? ExcelStyleResolver.ResolveLegacy(workbook.GetCellStyleAt(0), workbook) : null;
-        long cellCount = 0;
         for (var rowNumber = sheet.FirstRowNum; rowNumber <= sheet.LastRowNum; rowNumber++)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -141,7 +159,7 @@ public sealed class XlsDiffAdapter : IFileDiffAdapter
                     continue;
                 }
 
-                SpreadsheetGridBudget.Validate(rows.Count + 1, rowCellsBuffer.Count + 1, ++cellCount);
+                budget.AddCell(rows.Count + 1, rowCellsBuffer.Count + 1);
                 var extracted = ExtractCell(cell);
                 if (extracted.Formula is not null)
                 {

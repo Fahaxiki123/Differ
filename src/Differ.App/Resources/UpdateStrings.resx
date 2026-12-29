@@ -41,6 +41,8 @@
   <data name="ErrorNoRelease" xml:space="preserve"><value>当前仓库尚未发布正式版本。</value></data>
   <data name="ErrorInvalidMetadata" xml:space="preserve"><value>无法解析 GitHub 发布元数据，请前往 GitHub 查看。</value></data>
   <data name="ErrorDownloadFailed" xml:space="preserve"><value>下载安装包失败，请检查网络连接后重试。</value></data>
+  <data name="ErrorCachedInstallerInvalid" xml:space="preserve"><value>无法确认缓存安装包的完整性，已取消安装。请重新下载后再试。</value></data>
+  <data name="ErrorInstallerNotStarted" xml:space="preserve"><value>未能启动安装程序，请重试或从发布页手动安装。</value></data>
   <data name="ErrorHashMismatch" xml:space="preserve"><value>安装包 SHA-256 校验未通过，已删除临时文件并取消安装。</value></data>
   <data name="ErrorUnsafeHost" xml:space="preserve"><value>下载重定向指向了非受信任域名，已中止更新。</value></data>
   <data name="ErrorLaunchFailedFormat" xml:space="preserve"><value>无法启动升级安装程序：{0}</value></data>

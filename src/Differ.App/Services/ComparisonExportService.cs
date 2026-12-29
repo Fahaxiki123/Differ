@@ -5,6 +5,7 @@ using System.Text.Encodings.Web;
 using Differ.App.Resources;
 using Differ.App.ViewModels;
 using Differ.Core.Models;
+using Differ.Formats.Binary;
 
 namespace Differ.App.Services;
 
@@ -40,12 +41,8 @@ public static class ComparisonExportService
             var sourceNodes = document.Nodes is DeferredSpreadsheetNodeList deferredNodes
                 ? deferredNodes.EagerNodes
                 : document.Nodes;
-            var pending = new Stack<DiffNode>(sourceNodes.Reverse());
-            while (pending.TryPop(out var node))
+            foreach (var node in EnumerateChanges(sourceNodes, token))
             {
-                token.ThrowIfCancellationRequested();
-                foreach (var child in node.Children.Reverse()) pending.Push(child);
-                if (node.Kind == DiffKind.Unchanged) continue;
                 writer.Write("<tr><td>"); Encode(writer, node.Path);
                 writer.Write("<br>"); Encode(writer, DiffRowViewModel.Localize(node.Kind));
                 writer.Write("</td><td><pre>"); Encode(writer, node.OldValue);
@@ -93,6 +90,27 @@ public static class ComparisonExportService
             }
             writer.Write("</body></html>");
         }, cancellationToken);
+    }
+
+    private static IEnumerable<DiffNode> EnumerateChanges(IReadOnlyList<DiffNode> source, CancellationToken token)
+    {
+        if (source is DeferredBinaryNodeList binary)
+        {
+            for (var index = 0; index < binary.Count; index++)
+            {
+                token.ThrowIfCancellationRequested();
+                if (binary.GetLine(index).Kind != DiffKind.Unchanged) yield return binary[index];
+            }
+            yield break;
+        }
+
+        var pending = new Stack<DiffNode>(source.Reverse());
+        while (pending.TryPop(out var node))
+        {
+            token.ThrowIfCancellationRequested();
+            foreach (var child in node.Children.Reverse()) pending.Push(child);
+            if (node.Kind != DiffKind.Unchanged) yield return node;
+        }
     }
 
     public static Task ExportTextAsync(string location, string oldText, string newText, string path,

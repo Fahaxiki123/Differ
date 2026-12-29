@@ -16,6 +16,10 @@ public static class CoreStrings
     public static string GuardExpandedTooLargeFormat => Get();
     public static string GuardSuspiciousRatioFormat => Get();
     public static string GuardInvalidPackageStructure => Get();
+    public static string SnapshotFileLimitFormat => Get();
+    public static string SnapshotPropertyLimit => Get();
+    public static string SnapshotDiskFullFormat => Get();
+    public static string SnapshotSpaceUnavailable => Get();
 
     private static string Get([CallerMemberName] string name = "")
     {

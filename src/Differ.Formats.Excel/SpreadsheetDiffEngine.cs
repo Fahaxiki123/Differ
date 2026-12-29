@@ -108,10 +108,11 @@ internal static class SpreadsheetDiffEngine
                 columns.Length,
                 totalGridCells + (long)Math.Max(pair.OldSheet?.Rows.Count ?? 0,
                     pair.NewSheet?.Rows.Count ?? 0) * columns.Length);
-            var rowMatches = AlignRows(pair, options, warnings, cancellationToken);
+            var rowMatches = AlignRows(pair, options, warnings, cancellationToken, out var keyed);
             totalGridCells += (long)rowMatches.Count * columns.Length;
             SpreadsheetGridBudget.Validate(rowMatches.Count, columns.Length, totalGridCells);
             var firstNodeIndex = nodes.Count;
+            var movedRows = keyed ? AppendRowOrderDiff(sectionName, rowMatches, nodes, cancellationToken) : null;
             AppendSheetDiff(pair, rowMatches, options, nodes, cancellationToken);
             for (var nodeIndex = firstNodeIndex; nodeIndex < nodes.Count; nodeIndex++)
             {
@@ -124,7 +125,7 @@ internal static class SpreadsheetDiffEngine
             }
 
             tabularSections.Add(
-                CreateTabularSection(pair, rowMatches, columns, options, cancellationToken));
+                CreateTabularSection(pair, rowMatches, movedRows, columns, options, cancellationToken));
         }
 
         if (oldWorkbook.HasFormulas || newWorkbook.HasFormulas)
@@ -280,14 +281,17 @@ internal static class SpreadsheetDiffEngine
         SheetPair pair,
         DiffOptions options,
         List<string> warnings,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        out bool keyed)
     {
+        keyed = false;
         if (options.KeyColumns is { Count: > 0 }
             && pair.OldSheet is not null && pair.NewSheet is not null)
         {
             if (KeyedRowAligner.TryAlign(pair.OldSheet, pair.NewSheet, options.KeyColumns,
                     cancellationToken, out var keyedMatches, out var warning))
             {
+                keyed = true;
                 return keyedMatches;
             }
 
@@ -305,12 +309,107 @@ internal static class SpreadsheetDiffEngine
             (left, right) => TextSimilarity.Jaccard(
                 left.Signature,
                 right.Signature),
-            replacementThreshold: 0.15);
+            replacementThreshold: 0.15,
+            cancellationToken: cancellationToken);
+    }
+
+    private static HashSet<int>? AppendRowOrderDiff(
+        string sheet,
+        IReadOnlyList<SequenceMatch<ExcelRow>> matches,
+        List<DiffNode> nodes,
+        CancellationToken cancellationToken)
+    {
+        // Keyed CSV rows retain BASE reading order. Only crossings among
+        // paired rows count as a reorder, never offsets from adding/deleting.
+        var inCurrentOrder = new SequenceMatch<ExcelRow>?[matches.Count];
+        var previous = -1;
+        var reordered = false;
+        foreach (var match in matches)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (match.OldIndex is null || match.NewIndex is not int current) continue;
+            if (previous > current) reordered = true;
+            previous = current;
+            inCurrentOrder[current] = match;
+        }
+        if (!reordered) return null;
+
+        // Use the same tie-break as Excel while leaving the grid in BASE order.
+        var pairs = new List<SequenceMatch<ExcelRow>>();
+        var positions = new List<int>();
+        foreach (var match in inCurrentOrder)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (match?.OldIndex is not int original) continue;
+            pairs.Add(match);
+            positions.Add(original);
+        }
+        var stable = SequenceAligner.LongestIncreasingSubsequenceMask(positions, cancellationToken);
+        var moved = new HashSet<int>();
+        for (var index = 0; index < stable.Length; index++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!stable[index]) moved.Add(positions[index]);
+        }
+
+        var (before, after) = FormatRowOrder(pairs.Select((pair, index) =>
+            (checked((int)pair.OldItem!.RowIndex), checked((int)pair.NewItem!.RowIndex), !stable[index])),
+            cancellationToken);
+        var category = ExcelStrings.MappingRecordOrderLabel;
+        nodes.Add(new DiffNode
+        {
+            StableId = $"row-order:{sheet}",
+            Path = $"{sheet}/{category}",
+            Kind = DiffKind.Moved,
+            OldValue = before,
+            NewValue = after,
+            Metadata = new Dictionary<string, string>(StringComparer.Ordinal) { ["structure.kind"] = category }
+        });
+        return moved;
+    }
+
+    internal static (string OldValue, string NewValue) FormatRowOrder(
+        IEnumerable<(int Old, int New, bool Moved)> pairedRows,
+        CancellationToken cancellationToken)
+    {
+        // Details preview the first 40 moves. The grid retains every row.
+        var originals = new List<int>();
+        var preview = new List<(int Old, int New, int NewRank)>();
+        foreach (var (oldRow, newRow, moved) in pairedRows)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            originals.Add(oldRow);
+            if (moved && preview.Count < 40)
+                preview.Add((oldRow, newRow, originals.Count));
+        }
+
+        // A deletion/insertion can offset a move, leaving the physical row
+        // unchanged. In that case also show its rank among paired records.
+        if (preview.Any(row => row.Old == row.New)) originals.Sort();
+        var before = new List<string>(preview.Count);
+        var after = new List<string>(preview.Count);
+        foreach (var row in preview)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (row.Old == row.New)
+            {
+                var oldRank = originals.BinarySearch(row.Old) + 1;
+                before.Add($"{row.Old} ({oldRank}/{originals.Count})");
+                after.Add($"{row.New} ({row.NewRank}/{originals.Count})");
+            }
+            else
+            {
+                before.Add(row.Old.ToString(CultureInfo.InvariantCulture));
+                after.Add(row.New.ToString(CultureInfo.InvariantCulture));
+            }
+        }
+        return (string.Join(", ", before), string.Join(", ", after));
     }
 
     private static TabularDiffSection CreateTabularSection(
         SheetPair pair,
         IReadOnlyList<SequenceMatch<ExcelRow>> rowMatches,
+        HashSet<int>? movedRows,
         string[] columns,
         DiffOptions options,
         CancellationToken cancellationToken)
@@ -326,7 +425,10 @@ internal static class SpreadsheetDiffEngine
         foreach (var match in rowMatches)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            rows.Add(CreateTabularRow(sectionName, match, columns, columnNumbers, options.CompareFormatting));
+            var row = CreateTabularRow(sectionName, match, columns, columnNumbers, options.CompareFormatting);
+            if (row.Kind == DiffKind.Unchanged && match.OldIndex is int index && movedRows?.Contains(index) == true)
+                row = row with { Kind = DiffKind.Moved };
+            rows.Add(row);
         }
 
         return new TabularDiffSection

@@ -274,11 +274,10 @@ public sealed class UpdateDialogViewModel : ObservableObject, IDisposable
 
     private void ApplyCheckResult(UpdateCheckResult result)
     {
+        // A recheck can return different assets for the same version. Bind reuse to the
+        // exact metadata and still verify the file again immediately before execution.
+        if (Release != result.Release) _verifiedPackage = null;
         Release = result.Release;
-        if (_verifiedPackage is not null && !string.Equals(_verifiedPackage.Version, result.Release?.Version, StringComparison.OrdinalIgnoreCase))
-        {
-            _verifiedPackage = null;
-        }
 
         if (result.Status == UpdateCheckStatus.Failed)
         {
@@ -326,7 +325,7 @@ public sealed class UpdateDialogViewModel : ObservableObject, IDisposable
             return;
         }
 
-        if (_disposed || _release is not { CanAutoInstall: true } release) return;
+        if (_disposed || IsChecking || _release is not { CanAutoInstall: true } release) return;
 
         VerifiedUpdatePackage? package = _verifiedPackage is not null
             && string.Equals(_verifiedPackage.Version, release.Version, StringComparison.OrdinalIgnoreCase)
@@ -393,13 +392,37 @@ public sealed class UpdateDialogViewModel : ObservableObject, IDisposable
             return;
         }
 
-        StatusText = UpdateStrings.StatusLaunchingInstaller;
-        var launch = _updateService.LaunchInstaller(package, _relaunchAfterInstall);
+        if (_disposed || release != Release) return;
+        ReplaceOperationCts();
+        IsChecking = true;
+        IsProgressIndeterminate = true;
+        StatusText = UpdateStrings.StatusVerifying;
+        UpdateLaunchResult launch;
+        try
+        {
+            launch = await _updateService.LaunchInstallerAsync(package, _relaunchAfterInstall, _activeOperationCts!.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            if (!_disposed) StatusText = UpdateStrings.StatusCanceled;
+            return;
+        }
+        finally
+        {
+            if (!_disposed)
+            {
+                IsChecking = false;
+                IsProgressIndeterminate = false;
+            }
+        }
+
         if (!launch.Launched)
         {
+            _verifiedPackage = null;
             IsError = true;
             IsSuccess = false;
             StatusText = launch.ErrorMessage ?? UpdateStrings.ErrorDownloadFailed;
+            NotifyActionStates();
             return;
         }
 

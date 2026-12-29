@@ -10,6 +10,7 @@ public static class BinaryStrings
         new("Differ.Formats.Binary.Resources.BinaryStrings", typeof(BinaryStrings).Assembly);
 
     public static string FileTooLargeFormat => Get();
+    public static string ByteRowFormat => Get();
 
     private static string Get([CallerMemberName] string name = "")
     {

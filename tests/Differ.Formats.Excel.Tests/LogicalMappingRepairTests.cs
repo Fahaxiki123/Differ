@@ -340,6 +340,69 @@ public sealed class LogicalMappingRepairTests
         Assert.All(result.TabularSections[0].Rows, row => Assert.Equal(DiffKind.Unchanged, row.Kind));
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task MovingOneRecordAcrossALargeSheetRetainsItsNeighboursAsync(bool useKey)
+    {
+        using var files = new Files();
+        var records = Enumerable.Range(1, 3000).Select(i => new[] { $"id-{i}", $"value-{i}" }).ToArray();
+        string[] header = ["id", "value"];
+        files.Write("old", [header, .. records]);
+        files.Write("new", [header, records[^1], .. records[..^1]]);
+
+        var result = await files.CompareAsync(DefaultRule() with { KeyColumns = useKey ? ["A"] : [] });
+
+        var sheet = Assert.Single(result.TabularSections);
+        var moved = Assert.Single(sheet.RowMatches, row => row.Kind == DiffKind.Moved);
+        Assert.Equal(3001, moved.OldRow);
+        Assert.Equal(2, moved.NewRow);
+        Assert.Equal(3001, sheet.Rows.Count);
+        Assert.All(sheet.Rows.Skip(2), row =>
+        {
+            Assert.Equal(DiffKind.Unchanged, row.Kind);
+            Assert.Equal(row.OldIndex + 1, row.NewIndex);
+        });
+        Assert.Equal(1, result.Summary.Changed);
+        Assert.Equal(1, result.Summary.Moved);
+    }
+
+    [Fact]
+    public async Task KeyedMoveKeepsCellChangesAndDoesNotCountInsertionsOrDeletionsAsMovesAsync()
+    {
+        using var files = new Files();
+        files.Write("old", [["id", "name"], ["a", "one"], ["b", "two"], ["c", "three"], ["d", "four"]]);
+        files.Write("new", [["id", "name"], ["x", "added"], ["d", "updated"], ["a", "one"], ["c", "three"]]);
+
+        var result = await files.CompareAsync(DefaultRule() with { KeyColumns = ["A"] });
+
+        var sheet = Assert.Single(result.TabularSections);
+        var moved = Assert.Single(sheet.RowMatches, row => row.Kind == DiffKind.Moved);
+        Assert.Equal(5, moved.OldRow);
+        Assert.Equal(3, moved.NewRow);
+        Assert.Equal(1, result.Summary.Moved);
+        Assert.Equal(1, result.Summary.Modified);
+        Assert.Equal(1, result.Summary.Added);
+        Assert.Equal(1, result.Summary.Deleted);
+        Assert.Equal("four", sheet.Rows.Single(row => row.NewIndex == 3).Cells[1].OldValue);
+        Assert.Equal("updated", sheet.Rows.Single(row => row.NewIndex == 3).Cells[1].NewValue);
+    }
+
+    [Fact]
+    public async Task OrderDetailShowsRelativePositionWhenAnInsertionOffsetsAMoveAsync()
+    {
+        using var files = new Files();
+        files.Write("old", [["id"], ["a"], ["b"]]);
+        files.Write("new", [["id"], ["x"], ["b"], ["a"]]);
+
+        var result = await files.CompareAsync(DefaultRule() with { KeyColumns = ["A"] });
+
+        var moved = Assert.Single(result.Nodes, node => node.Kind == DiffKind.Moved);
+        Assert.Equal("3 (2/2)", moved.OldValue);
+        Assert.Equal("3 (1/2)", moved.NewValue);
+        Assert.Equal(1, result.Summary.Added);
+    }
+
     private static SpreadsheetRule DefaultRule() => new() { HeaderRow = 1, DataStartRow = 2 };
 
     private sealed class Files : IDisposable

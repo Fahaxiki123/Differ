@@ -261,6 +261,23 @@ public sealed class ExcelStorageSemanticsTests
         Assert.Equal(1, (await files.CompareLegacyAsync(formatting: true)).Summary.Modified);
     }
 
+    [Fact]
+    public async Task SharedTextSpanningSeveralChunksKeepsWhitespaceAndSurrogatePairsAsync()
+    {
+        using var files = new WorkbookFiles();
+        var text = new string('x', 4095) + "😀" + new string('中', 4200) + " end ";
+        foreach (var fileName in new[] { "old.xlsx", "new.xlsx" })
+        {
+            var shared = Number("A1", "0");
+            shared.DataType = CellValues.SharedString;
+            files.Create(fileName, [shared], sharedText: text);
+        }
+
+        var result = await files.CompareAsync();
+        Assert.Equal(0, result.Summary.Changed);
+        Assert.Equal(text, Assert.Single(Assert.Single(result.TabularSections).Rows).Cells[0].OldValue);
+    }
+
     private static Cell Number(string address, string value) =>
         new() { CellReference = address, CellValue = new CellValue(value) };
 

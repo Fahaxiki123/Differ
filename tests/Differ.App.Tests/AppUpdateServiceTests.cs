@@ -341,6 +341,111 @@ public sealed class AppUpdateServiceTests
         Assert.True(shutdownRequested);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task LaunchRechecksBytesAndRetainsReadHandleUntilHandoffAsync(bool installed)
+    {
+        using var fixture = new UpdateTestFixture();
+        var folder = Directory.CreateDirectory(Path.Combine(fixture.UpdatesRoot, "0.23.1")).FullName;
+        var path = Path.Combine(folder, "Differ-Setup.exe");
+        var payload = Encoding.UTF8.GetBytes("local test data");
+        var package = new VerifiedUpdatePackage("0.23.1", path, Convert.ToHexString(SHA256.HashData(payload)));
+        var launches = 0;
+        using var handler = new StubHandler(_ => throw new InvalidOperationException("Unexpected network call"));
+        using var service = new GitHubAppUpdateService(
+            fixture.Preferences, handler, "0.23.0", fixture.UpdatesRoot, () => installed ? fixture.Root : null, fixture.Root)
+        {
+            StartInstaller = info =>
+            {
+                launches++;
+                Assert.Equal(path, info.FileName);
+                Assert.Equal(folder, info.WorkingDirectory);
+                Assert.Equal(!installed, info.UseShellExecute);
+                if (installed)
+                {
+                    Assert.Equal(["/S", $"/WAITPID={Environment.ProcessId}", "/RELAUNCH=1"], info.ArgumentList);
+                }
+                else
+                {
+                    Assert.Empty(info.ArgumentList);
+                }
+
+                Assert.Throws<IOException>(() =>
+                {
+                    using var writer = File.Open(path, FileMode.Open, FileAccess.Write, FileShare.ReadWrite);
+                });
+                return true;
+            }
+        };
+
+        Assert.False((await service.LaunchInstallerAsync(package, true)).Launched);
+        await File.WriteAllBytesAsync(path, new byte[payload.Length]);
+        var corrupt = await service.LaunchInstallerAsync(package, true);
+        Assert.False(corrupt.Launched);
+        Assert.Equal(UpdateStrings.ErrorCachedInstallerInvalid, corrupt.ErrorMessage);
+        await File.WriteAllBytesAsync(path, payload);
+        Assert.False((await service.LaunchInstallerAsync(package with { Version = "0.23.2" }, true)).Launched);
+        Assert.False((await service.LaunchInstallerAsync(package with { Sha256 = "" }, true)).Launched);
+        using (var writer = File.Open(path, FileMode.Open, FileAccess.Write, FileShare.ReadWrite))
+        {
+            Assert.False((await service.LaunchInstallerAsync(package, true)).Launched);
+        }
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => service.LaunchInstallerAsync(package, true, new CancellationToken(canceled: true)));
+        Assert.Equal(0, launches);
+
+        var result = await service.LaunchInstallerAsync(package, true);
+        Assert.True(result.Launched);
+        Assert.Equal(installed, result.IsSilentInPlaceUpgrade);
+        Assert.Equal(1, launches);
+        using var released = File.Open(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+    }
+
+    [Fact]
+    public async Task CanceledInstallRevalidatesCachedPackageAndCanRecoverAfterItChangesAsync()
+    {
+        using var fixture = new UpdateTestFixture();
+        var payload = Encoding.UTF8.GetBytes("offline fixture");
+        var release = new AppReleaseInfo("0.23.1", "v0.23.1", "Differ", "", "https://github.com/", null,
+            "Differ-Setup.exe", "https://github.com/Differ-Setup.exe", payload.Length,
+            Convert.ToHexString(SHA256.HashData(payload)), null);
+        var downloads = 0;
+        var launches = 0;
+        var allow = false;
+        var shutdown = false;
+        using var handler = new StubHandler(_ =>
+        {
+            downloads++;
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(payload) };
+        });
+        using var service = new GitHubAppUpdateService(
+            fixture.Preferences, handler, "0.23.0", fixture.UpdatesRoot, () => fixture.Root, fixture.Root)
+        {
+            StartInstaller = _ => { launches++; return true; }
+        };
+        using var vm = new UpdateDialogViewModel(service, release, () => Task.FromResult(allow), () => shutdown = true);
+        await vm.PrimaryActionCommand.ExecuteAsync(null);
+        Assert.Equal(UpdateStrings.InstallDownloaded, vm.PrimaryActionText);
+        var path = Path.Combine(fixture.UpdatesRoot, release.Version, release.InstallerName!);
+        await File.WriteAllBytesAsync(path, new byte[payload.Length]);
+        allow = true;
+        await vm.PrimaryActionCommand.ExecuteAsync(null);
+        Assert.True(vm.IsError);
+        Assert.Equal(UpdateStrings.ErrorCachedInstallerInvalid, vm.StatusText);
+        Assert.Equal(UpdateStrings.DownloadAndUpdate, vm.PrimaryActionText);
+        Assert.Equal(1, downloads);
+        Assert.Equal(0, launches);
+        Assert.False(shutdown);
+
+        await vm.PrimaryActionCommand.ExecuteAsync(null);
+        Assert.Equal(2, downloads);
+        Assert.Equal(1, launches);
+        Assert.True(shutdown);
+        Assert.False(vm.IsError);
+    }
+
     private static HttpResponseMessage JsonResponse(string json) => new(HttpStatusCode.OK)
     {
         Content = new StringContent(json, Encoding.UTF8, "application/json")
@@ -399,10 +504,11 @@ public sealed class AppUpdateServiceTests
             progress?.Report(new UpdateDownloadProgress(1024, 1024, IsVerifying: true));
             return Task.FromResult(new VerifiedUpdatePackage(info.Version, installerPath, info.ExpectedSha256!));
         }
-        public UpdateLaunchResult LaunchInstaller(VerifiedUpdatePackage package, bool relaunchAfterInstall)
+        public Task<UpdateLaunchResult> LaunchInstallerAsync(
+            VerifiedUpdatePackage package, bool relaunchAfterInstall, CancellationToken cancellationToken = default)
         {
             LaunchCalls++;
-            return new UpdateLaunchResult(true, IsSilentInPlaceUpgrade: true);
+            return Task.FromResult(new UpdateLaunchResult(true, IsSilentInPlaceUpgrade: true));
         }
         public void CleanupStaleDownloads() { }
     }

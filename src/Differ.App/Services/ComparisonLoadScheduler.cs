@@ -22,44 +22,45 @@ public sealed class ComparisonLoadScheduler : IDisposable
         Func<CancellationToken, Task<T>> operation,
         CancellationToken cancellationToken)
     {
-        ObjectDisposedException.ThrowIf(_isDisposed, this);
         ArgumentNullException.ThrowIfNull(isSelected);
         ArgumentNullException.ThrowIfNull(operation);
 
-        var item = new WorkItem<T>(
-            Interlocked.Increment(ref _sequence),
-            isSelected,
-            operation,
-            cancellationToken,
-            _shutdown.Token);
         lock (_gate)
         {
+            ObjectDisposedException.ThrowIf(_isDisposed, this);
+            var item = new WorkItem<T>(
+                ++_sequence,
+                isSelected,
+                operation,
+                cancellationToken,
+                _shutdown.Token);
             _queue.Add(item);
+            _available.Release();
+            return item.Task;
         }
-
-        _available.Release();
-        return item.Task;
     }
 
     public void Dispose()
     {
-        if (_isDisposed)
-        {
-            return;
-        }
-
-        _isDisposed = true;
-        _shutdown.Cancel();
         IWorkItem[] pending;
         lock (_gate)
         {
+            if (_isDisposed)
+            {
+                return;
+            }
+
+            _isDisposed = true;
             pending = _queue.ToArray();
             _queue.Clear();
         }
 
+        // Run cancellation callbacks outside the gate. The queue and each
+        // worker own disjoint items, so exactly one path releases each link.
+        _shutdown.Cancel();
         foreach (var item in pending)
         {
-            item.Cancel();
+            item.CancelBeforeExecution();
         }
 
         // The two workers observe the shutdown token asynchronously. The
@@ -94,12 +95,13 @@ public sealed class ComparisonLoadScheduler : IDisposable
     {
         lock (_gate)
         {
-            foreach (var canceledItem in _queue.Where(item => item.IsCanceled))
+            _queue.RemoveAll(static item =>
             {
-                canceledItem.Cancel();
-            }
+                if (!item.IsCanceled) return false;
+                item.CancelBeforeExecution();
+                return true;
+            });
 
-            _queue.RemoveAll(item => item.IsCanceled);
             if (_queue.Count == 0)
             {
                 return null;
@@ -142,7 +144,7 @@ public sealed class ComparisonLoadScheduler : IDisposable
 
         Task ExecuteAsync();
 
-        void Cancel();
+        void CancelBeforeExecution();
     }
 
     private sealed class WorkItem<T> : IWorkItem
@@ -185,21 +187,21 @@ public sealed class ComparisonLoadScheduler : IDisposable
 
         public async Task ExecuteAsync()
         {
-            if (IsCanceled)
-            {
-                Cancel();
-                return;
-            }
-
             try
             {
+                if (IsCanceled)
+                {
+                    _completion.TrySetCanceled(_operationToken);
+                    return;
+                }
+
                 var result = await _operation(_operationToken)
                     .ConfigureAwait(false);
                 _completion.TrySetResult(result);
             }
             catch (OperationCanceledException)
             {
-                Cancel();
+                _completion.TrySetCanceled(_operationToken);
             }
             catch (Exception exception)
             {
@@ -207,14 +209,20 @@ public sealed class ComparisonLoadScheduler : IDisposable
             }
             finally
             {
-                _cancellationRegistration.Dispose();
-                _linkedCancellation.Dispose();
+                ReleaseCancellation();
             }
         }
 
-        public void Cancel()
+        public void CancelBeforeExecution()
         {
             _completion.TrySetCanceled(_operationToken);
+            ReleaseCancellation();
+        }
+
+        private void ReleaseCancellation()
+        {
+            _cancellationRegistration.Dispose();
+            _linkedCancellation.Dispose();
         }
     }
 }

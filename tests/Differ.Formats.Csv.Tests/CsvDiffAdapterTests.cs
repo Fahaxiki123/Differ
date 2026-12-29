@@ -70,6 +70,102 @@ public sealed class CsvDiffAdapterTests
         }
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task MovingLastCsvRecordDoesNotChangeOtherContentAsync(bool keyed)
+    {
+        var root = CreateTestDirectory();
+        try
+        {
+            var oldPath = Path.Combine(root, "old.csv");
+            var newPath = Path.Combine(root, "new.csv");
+            var before = Enumerable.Range(0, 3_000).Select(index => $"item-{index}").ToArray();
+            await File.WriteAllTextAsync(oldPath, string.Join('\n', before));
+            await File.WriteAllTextAsync(newPath, string.Join('\n', before.Prepend(before[^1]).Take(before.Length)));
+
+            var result = await CompareAsync(oldPath, newPath, keyed ? ["A"] : []);
+            var rows = Assert.Single(result.TabularSections).Rows;
+            Assert.Equal(0, result.Summary.Modified);
+            Assert.Equal(keyed ? 1 : 2, result.Summary.Changed);
+            Assert.Equal(keyed ? 0 : 1, result.Summary.Added);
+            Assert.Equal(keyed ? 0 : 1, result.Summary.Deleted);
+            Assert.Equal(keyed ? 1 : 0, result.Summary.Moved);
+            if (keyed)
+            {
+                var order = Assert.Single(result.Nodes, node => node.Kind == DiffKind.Moved);
+                Assert.Equal("row-order:CSV", order.StableId);
+                Assert.Equal("CSV", order.SectionKey);
+                Assert.NotEqual(order.OldValue, order.NewValue);
+                Assert.Equal(3_000, rows.Count);
+                Assert.Equal(3_000, rows[^1].OldIndex);
+                Assert.Equal(1, rows[^1].NewIndex);
+                Assert.Equal(rows[^1], Assert.Single(rows, row => row.Kind == DiffKind.Moved));
+                Assert.All(rows, row => Assert.Equal(DiffKind.Unchanged, row.Cells[0].Kind));
+            }
+            else
+            {
+                Assert.Equal(2_999, rows.Count(row => row.Kind == DiffKind.Unchanged));
+            }
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task AddingAndRemovingKeysWithoutReorderingCommonRecordsIsNotAMoveAsync()
+    {
+        var root = CreateTestDirectory();
+        try
+        {
+            var oldPath = Path.Combine(root, "old.csv");
+            var newPath = Path.Combine(root, "new.csv");
+            await File.WriteAllTextAsync(oldPath, "A\nB\nC\n");
+            await File.WriteAllTextAsync(newPath, "X\nA\nC\n");
+
+            var result = await CompareAsync(oldPath, newPath, ["A"]);
+
+            Assert.Equal(1, result.Summary.Added);
+            Assert.Equal(1, result.Summary.Deleted);
+            Assert.Equal(2, result.Summary.Changed);
+            Assert.Equal(0, result.Summary.Moved);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task ShowRelativePositionIfInsertionOffsetsAKeyedMoveAsync()
+    {
+        var root = CreateTestDirectory();
+        try
+        {
+            var oldPath = Path.Combine(root, "old.csv");
+            var newPath = Path.Combine(root, "new.csv");
+            await File.WriteAllTextAsync(oldPath, "A\nB\n");
+            await File.WriteAllTextAsync(newPath, "X\nB\nA\n");
+
+            var result = await CompareAsync(oldPath, newPath, ["A"]);
+
+            Assert.Equal(1, result.Summary.Added);
+            Assert.Equal(1, result.Summary.Moved);
+            var order = Assert.Single(result.Nodes, node => node.Kind == DiffKind.Moved);
+            Assert.Equal("2 (2/2)", order.OldValue);
+            Assert.Equal("2 (1/2)", order.NewValue);
+            var moved = Assert.Single(result.TabularSections[0].Rows, row => row.Kind == DiffKind.Moved);
+            Assert.Equal(2, moved.OldIndex);
+            Assert.Equal(2, moved.NewIndex);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
     [Fact]
     public async Task CellValueChangeIsDetectedAsync()
     {
@@ -103,14 +199,15 @@ public sealed class CsvDiffAdapterTests
         Assert.Equal(expected, new CsvDiffAdapter(new TextFileReader()).CanHandle(path));
     }
 
-    private static async Task<DiffDocument> CompareAsync(string oldPath, string newPath)
+    private static async Task<DiffDocument> CompareAsync(string oldPath, string newPath, IReadOnlyList<string>? keys = null)
     {
         return await new CsvDiffAdapter(new TextFileReader()).CompareAsync(
             new DiffRequest
             {
                 RelativePath = Path.GetFileName(newPath),
                 BaseFilePath = oldPath,
-                CurrentFilePath = newPath
+                CurrentFilePath = newPath,
+                Options = new DiffOptions { KeyColumns = keys ?? [] }
             },
             CancellationToken.None);
     }

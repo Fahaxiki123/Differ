@@ -71,7 +71,12 @@ try {
     $started = $true
     Push-Location -LiteralPath $repositoryRoot
     $locationPushed = $true
-    Invoke-RequiredStep 'build' @('build', '-c', 'Release')
+    # Re-evaluate advisories even with a warm package cache. Only these two codes
+    # are warnings during restore; the next step rejects new advisories.
+    Invoke-RequiredStep 'restore' @('restore', 'Differ.sln', '--locked-mode', '--force',
+        '-p:NuGetAudit=true', '-p:NuGetAuditMode=all', '-p:WarningsNotAsErrors=NU1902%3BNU1903')
+    & (Join-Path $PSScriptRoot 'check-restore-audit.ps1') -RestoreLog (Join-Path $LogDirectory 'restore.log')
+    Invoke-RequiredStep 'build' @('build', 'Differ.sln', '-c', 'Release', '--no-restore')
     Invoke-RequiredStep 'test' @('test', '-c', 'Release', '--no-build', '--logger', 'trx;LogFilePrefix=verify', '--results-directory', (Join-Path $LogDirectory 'test-results'))
     Invoke-RequiredStep 'format' @('format', 'Differ.sln', '--verify-no-changes', '--no-restore')
 }

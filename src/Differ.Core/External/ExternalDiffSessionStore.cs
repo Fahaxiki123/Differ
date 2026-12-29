@@ -1,18 +1,31 @@
+using System.ComponentModel;
+using System.Globalization;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
+using System.Text;
+using Differ.Core.Algorithms;
+using Differ.Core.Resources;
+using Differ.Core.Security;
+using Differ.Core.Services;
 
 namespace Differ.Core.External;
 
 public sealed class ExternalDiffSessionStore
 {
     private const int CopyBufferSize = 128 * 1024;
+    private const int BytesPerMiB = 1024 * 1024;
+    private static readonly CompositeFormat FileLimitFormat = CompositeFormat.Parse(CoreStrings.SnapshotFileLimitFormat);
+    private static readonly CompositeFormat DiskFullFormat = CompositeFormat.Parse(CoreStrings.SnapshotDiskFullFormat);
 
     private readonly string _rootPath;
     private readonly string _rootPathWithSeparator;
     private readonly TimeProvider _timeProvider;
+    private readonly Func<string, long> _getAvailableSpace;
 
     public ExternalDiffSessionStore(
         string rootPath,
-        TimeProvider? timeProvider = null)
+        TimeProvider? timeProvider = null,
+        Func<string, long>? getAvailableSpace = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(rootPath);
 
@@ -21,6 +34,7 @@ public sealed class ExternalDiffSessionStore
             Path.DirectorySeparatorChar,
             Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
         _timeProvider = timeProvider ?? TimeProvider.System;
+        _getAvailableSpace = getAvailableSpace ?? GetAvailableSpace;
     }
 
     public string RootPath => _rootPath;
@@ -44,6 +58,11 @@ public sealed class ExternalDiffSessionStore
 
         var baseInfo = ValidateSourceFile(request.BaseFilePath);
         var mineInfo = ValidateSourceFile(request.MineFilePath);
+        var limits = new SnapshotLimits(request);
+        limits.Check(baseInfo.Length, mineInfo.Length);
+        Directory.CreateDirectory(_rootPath);
+        cancellationToken.ThrowIfCancellationRequested();
+        CheckSpace(baseInfo.Length + mineInfo.Length);
         using var metrics = Differ.Core.Diagnostics.ComparisonMetrics.Measure("file-prepare", "Snapshot", baseInfo.Length + mineInfo.Length);
         var sessionId = Guid.NewGuid();
         var sessionDirectory = Path.Combine(_rootPath, sessionId.ToString("N"));
@@ -57,13 +76,18 @@ public sealed class ExternalDiffSessionStore
             var baseCopy = await CopyReadOnlyAsync(
                     request.BaseFilePath,
                     baseSnapshotPath,
+                    limits,
+                    0,
                     cancellationToken)
                 .ConfigureAwait(false);
             var mineCopy = await CopyReadOnlyAsync(
                     request.MineFilePath,
                     mineSnapshotPath,
+                    limits,
+                    baseCopy.Length,
                     cancellationToken)
                 .ConfigureAwait(false);
+            cancellationToken.ThrowIfCancellationRequested();
             Directory.SetLastWriteTimeUtc(
                 sessionDirectory,
                 _timeProvider.GetUtcNow().UtcDateTime);
@@ -218,9 +242,55 @@ public sealed class ExternalDiffSessionStore
         return info;
     }
 
-    private static async Task<(long Length, string Sha256)> CopyReadOnlyAsync(
+    private readonly struct SnapshotLimits(ExternalDiffRequest request)
+    {
+        private readonly bool _isProperty = request.InvocationSource == ExternalDiffRequest.PropertySource;
+        private readonly long _fileLimit = ComparisonInput.MaximumSnapshotBytes(request.FileTypePath);
+
+        public void Check(long firstLength, long secondLength)
+        {
+            if (_isProperty)
+            {
+                if (firstLength > DiffPerformanceOptions.MaximumPropertyPairBytes
+                    || secondLength > DiffPerformanceOptions.MaximumPropertyPairBytes - firstLength)
+                    throw new ComparisonResourceLimitException(CoreStrings.SnapshotPropertyLimit);
+            }
+            else if (firstLength > _fileLimit || secondLength > _fileLimit)
+            {
+                throw new ComparisonResourceLimitException(string.Format(
+                    CultureInfo.CurrentCulture, FileLimitFormat, _fileLimit / BytesPerMiB));
+            }
+        }
+    }
+
+    private void CheckSpace(long bytes)
+    {
+        if (_getAvailableSpace(_rootPathWithSeparator) < bytes + DiffPerformanceOptions.SnapshotReservedFreeBytes)
+            throw new IOException(string.Format(CultureInfo.CurrentCulture, DiskFullFormat,
+                DiffPerformanceOptions.SnapshotReservedFreeBytes / BytesPerMiB));
+    }
+
+    private static long GetAvailableSpace(string directory)
+    {
+        if (!OperatingSystem.IsWindows()) return new DriveInfo(directory).AvailableFreeSpace;
+        // Query the directory itself: a relocated LocalAppData/Sessions
+        // junction may be on a different volume than its drive letter.
+        if (!GetDiskFreeSpaceExW(directory, out var available, IntPtr.Zero, IntPtr.Zero))
+            throw new IOException(CoreStrings.SnapshotSpaceUnavailable, new Win32Exception(Marshal.GetLastWin32Error()));
+        return available;
+    }
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetDiskFreeSpaceExW(
+        string directory, out long available, IntPtr totalBytes, IntPtr totalFreeBytes);
+
+    private async Task<(long Length, string Sha256)> CopyReadOnlyAsync(
         string sourcePath,
         string destinationPath,
+        SnapshotLimits limits,
+        long previousLength,
         CancellationToken cancellationToken)
     {
         await using var source = new FileStream(
@@ -244,6 +314,11 @@ public sealed class ExternalDiffSessionStore
         while ((read = await source.ReadAsync(buffer, cancellationToken)
                    .ConfigureAwait(false)) != 0)
         {
+            // The caller permits concurrent writes. FileInfo alone cannot
+            // bound a source that grows or is replaced after preflight.
+            limits.Check(previousLength, copiedLength + read);
+            CheckSpace(read);
+            cancellationToken.ThrowIfCancellationRequested();
             await destination.WriteAsync(buffer.AsMemory(0, read), cancellationToken)
                 .ConfigureAwait(false);
             hash.AppendData(buffer, 0, read);

@@ -5,6 +5,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Threading;
 using Differ.App.Controls;
+using Differ.App.Services;
 using Differ.App.ViewModels;
 using Differ.Core.Algorithms;
 using Differ.Core.Models;
@@ -12,7 +13,7 @@ using Differ.Core.Models;
 namespace Differ.App.Tests;
 
 [Collection("UI performance")]
-public sealed class PerformanceSwitchTests
+public sealed class PerformanceSwitchTests(Xunit.Abstractions.ITestOutputHelper output)
 {
     [Fact]
     [Trait("Category", "Performance")]
@@ -62,11 +63,16 @@ public sealed class PerformanceSwitchTests
             using var window = ShowOffscreen(host);
             WarmAll(host, worksheets);
 
+            var before = GC.GetTotalPauseDuration();
+            var bytes = GC.GetAllocatedBytesForCurrentThread();
             var result = MeasureSwitches(host, worksheets, 30);
+            output.WriteLine("Worksheet switch GC pause={0:F2} ms, UI thread allocated={1} B",
+                (GC.GetTotalPauseDuration() - before).TotalMilliseconds, GC.GetAllocatedBytesForCurrentThread() - bytes);
             Assert.Equal(10, host.CachedContentCount);
             return result;
         });
 
+        output.WriteLine("Worksheet switch P95={0:F2} ms, max={1:F2} ms", Percentile95(measurements), measurements.Max());
         Assert.InRange(Percentile95(measurements), 0, 100);
         Assert.InRange(measurements.Max(), 0, 180);
     }
@@ -182,9 +188,14 @@ public sealed class PerformanceSwitchTests
             WindowStyle = WindowStyle.None,
             Content = content
         };
+        // Use the same brush resources as the app. A bare test Window otherwise
+        // does a missing-resource lookup for every dynamic grid/cell brush.
+        var theme = new ThemeService(window.Resources, Dispatcher.CurrentDispatcher,
+            new FakeSystemThemeMonitor(AppTheme.Light));
+        theme.InitializeFromSystem();
         window.Show();
         FlushRenderQueue();
-        return new WindowScope(window);
+        return new WindowScope(window, theme);
     }
 
     private static void WarmAll<T>(
@@ -294,12 +305,13 @@ public sealed class PerformanceSwitchTests
         }
     }
 
-    private sealed class WindowScope(Window window) : IDisposable
+    private sealed class WindowScope(Window window, ThemeService theme) : IDisposable
     {
         public void Dispose()
         {
             window.Close();
             FlushRenderQueue();
+            theme.Dispose();
         }
     }
 }

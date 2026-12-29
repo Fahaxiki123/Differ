@@ -131,8 +131,10 @@ try {
     if ($preview) {
         $previewProperties = @('-p:DifferIsolatedPreview=true', "-p:RuntimeFrameworkVersion=$previewRuntime", '-p:SelfContained=true')
     }
-    dotnet restore $projectPath -r win-x64 --source $nugetSource -p:NuGetAudit=false @previewProperties
-    if ($LASTEXITCODE -ne 0) { throw "dotnet restore failed with exit code $LASTEXITCODE." }
+    $restoreLog = $logPath + '.restore.log'
+    dotnet restore $projectPath -r win-x64 --source $nugetSource --locked-mode --force -p:NuGetAudit=true -p:NuGetAuditMode=all '-p:WarningsNotAsErrors=NU1902%3BNU1903' @previewProperties *> $restoreLog
+    if ($LASTEXITCODE -ne 0) { throw "dotnet restore failed with exit code $LASTEXITCODE. See $restoreLog" }
+    & (Join-Path $PSScriptRoot 'check-restore-audit.ps1') -RestoreLog $restoreLog
     New-Item -ItemType Directory -Path $publishRoot -Force | Out-Null
     dotnet publish $projectPath -c Release -r win-x64 --self-contained true --no-restore -p:PublishSingleFile=false @previewProperties -o $stagingDirectory
     if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed with exit code $LASTEXITCODE." }
