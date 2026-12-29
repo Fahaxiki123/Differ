@@ -61,7 +61,7 @@ internal sealed class SnapshotCleanupService : IDisposable
             if (_pending.TryAdd(session.SessionId, pending))
             {
                 var token = _shutdown.Token;
-                pending.Work = Task.Run(() => RetryAsync(session, token));
+                pending.Work = Task.Run(() => RetryAsync(pending, token));
             }
         }
     }
@@ -86,49 +86,61 @@ internal sealed class SnapshotCleanupService : IDisposable
             work = _pending.Values.Select(pending => pending.Work).ToArray();
         }
 
-        // Retry workers never need the dispatcher. A short, bounded final
-        // drain lets canceled Office readers release their handles on exit.
-        Task.Run(async () =>
+        // Dispose can itself occupy the last pool worker. Only start a dedicated
+        // drain when necessary, and do not wait for queued retries before deleting.
+        if (work.Length > 0)
         {
-            await Task.WhenAll(work).ConfigureAwait(false);
-            for (var attempt = 0; attempt < 4 && !_pending.IsEmpty; attempt++)
-            {
-                foreach (var pair in _pending)
-                {
-                    if (_store.TryDelete(pair.Value.Session))
-                    {
-                        _pending.TryRemove(pair.Key, out _);
-                    }
-                }
-
-                if (!_pending.IsEmpty && attempt < 3)
-                {
-                    await Task.Delay(100).ConfigureAwait(false);
-                }
-            }
-        }).Wait(TimeSpan.FromSeconds(1));
+            Task.Factory.StartNew(() => DrainOnExit(work), CancellationToken.None,
+                TaskCreationOptions.LongRunning, TaskScheduler.Default).Wait(TimeSpan.FromSeconds(1));
+        }
         _shutdown.Dispose();
     }
 
-    private async Task RetryAsync(ExternalDiffSession session, CancellationToken cancellationToken)
+    private void DrainOnExit(Task[] work)
+    {
+        for (var attempt = 0; attempt < 4 && !_pending.IsEmpty; attempt++)
+        {
+            foreach (var pair in _pending)
+            {
+                TryRetire(pair.Value, CancellationToken.None);
+            }
+
+            // Only this dedicated worker waits for readers to close. A pool
+            // continuation would reintroduce the same starvation on each delay.
+            if (!_pending.IsEmpty && attempt < 3) Thread.Sleep(100);
+        }
+
+        Task.WaitAll(work);
+    }
+
+    private bool TryRetire(PendingCleanup pending, CancellationToken cancellationToken)
+    {
+        // A retry already inside the file system can overlap shutdown. Serialize
+        // deletion per session without holding the queue lock during file I/O.
+        lock (pending)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!_store.TryDelete(pending.Session)) return false;
+            _pending.TryRemove(pending.Session.SessionId, out _);
+            return true;
+        }
+    }
+
+    private async Task RetryAsync(PendingCleanup pending, CancellationToken cancellationToken)
     {
         try
         {
             foreach (var delay in _retryDelays)
             {
                 await Task.Delay(delay, cancellationToken).ConfigureAwait(false);
-                if (_store.TryDelete(session))
-                {
-                    _pending.TryRemove(session.SessionId, out _);
-                    return;
-                }
+                if (TryRetire(pending, cancellationToken)) return;
             }
 
             LogDeferredDeletion(_logger, null);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
-            // Dispose performs the final retry after these workers finish.
+            // The exit drain owns any remaining snapshots.
         }
     }
 

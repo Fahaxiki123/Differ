@@ -64,6 +64,37 @@ public sealed class SnapshotCleanupServiceTests
         }
     }
 
+    [Fact]
+    public async Task ExitReclaimsPendingSessionsBeforeTheirScheduledRetryAsync()
+    {
+        var root = CreateRoot();
+        try
+        {
+            var (store, first) = await CreateSessionAsync(root);
+            var second = await store.CreateAsync(first.Request, CancellationToken.None);
+            using var cleanup = new SnapshotCleanupService(
+                store, NullLogger<SnapshotCleanupService>.Instance, [TimeSpan.FromMinutes(1)]);
+            using (File.OpenRead(first.BaseSnapshotPath))
+            using (File.OpenRead(second.MineSnapshotPath))
+            {
+                cleanup.DeleteOrQueue(first);
+                cleanup.DeleteOrQueue(second);
+                Assert.True(Directory.Exists(first.SessionDirectoryPath));
+                Assert.True(Directory.Exists(second.SessionDirectoryPath));
+            }
+
+            cleanup.Dispose();
+
+            Assert.False(Directory.Exists(first.SessionDirectoryPath));
+            Assert.False(Directory.Exists(second.SessionDirectoryPath));
+            Assert.Equal("source", await File.ReadAllTextAsync(first.Request.MineFilePath));
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
     private static async Task<(ExternalDiffSessionStore Store, ExternalDiffSession Session)> CreateSessionAsync(string root)
     {
         var source = Path.Combine(root, "source.txt");
