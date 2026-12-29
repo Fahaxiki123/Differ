@@ -6,7 +6,8 @@ Runs the required Release checks, then cleans and checks the workspace even on f
 [CmdletBinding()]
 param(
     [string]$WorkspaceRoot = (Join-Path $PSScriptRoot '..'),
-    [string]$LogDirectory
+    [string]$LogDirectory,
+    [switch]$FullDesktop
 )
 
 $ErrorActionPreference = 'Stop'
@@ -19,6 +20,7 @@ $ownsMaintenanceLock = $false
 $locationPushed = $false
 $started = $false
 $failed = $false
+$previousEnvironment = @{}
 $summary = [ordered]@{ StartedUtc = [DateTime]::UtcNow; CompletedUtc = $null; Workspace = $repositoryRoot; Steps = @(); Error = $null; Success = $false }
 
 function Assert-NoReparseAncestors([string]$Path) {
@@ -77,7 +79,25 @@ try {
         '-p:NuGetAudit=true', '-p:NuGetAuditMode=all', '-p:WarningsNotAsErrors=NU1902%3BNU1903')
     & (Join-Path $PSScriptRoot 'check-restore-audit.ps1') -RestoreLog (Join-Path $LogDirectory 'restore.log')
     Invoke-RequiredStep 'build' @('build', 'Differ.sln', '-c', 'Release', '--no-restore')
+    if ($FullDesktop) {
+        $desktopEnvironment = @{
+            DIFFER_CAPTION_FOREGROUND_TESTS = '1'
+            DIFFER_CAPTION_EVIDENCE_DIR = (Join-Path $LogDirectory 'caption')
+            DIFFER_CAPTION_EVIDENCE_STAGE = 'release'
+            DIFFER_VISUAL_EVIDENCE = (Join-Path $LogDirectory 'visual')
+            DIFFER_FLICKER_EVIDENCE = (Join-Path $LogDirectory 'editor-frames')
+            DIFFER_SNAPSHOT_EVIDENCE = (Join-Path $LogDirectory 'snapshot')
+        }
+        foreach ($name in $desktopEnvironment.Keys) {
+            $previousEnvironment[$name] = [Environment]::GetEnvironmentVariable($name)
+            [Environment]::SetEnvironmentVariable($name, $desktopEnvironment[$name])
+        }
+    }
     Invoke-RequiredStep 'test' @('test', '-c', 'Release', '--no-build', '--logger', 'trx;LogFilePrefix=verify', '--results-directory', (Join-Path $LogDirectory 'test-results'))
+    if ($FullDesktop) {
+        $summary['TestCount'] = & (Join-Path $PSScriptRoot 'check-complete-tests.ps1') -WorkspaceRoot $repositoryRoot -LogDirectory $LogDirectory
+        Write-Host "Full desktop verification passed $($summary.TestCount) tests without skips."
+    }
     Invoke-RequiredStep 'format' @('format', 'Differ.sln', '--verify-no-changes', '--no-restore')
 }
 catch {
@@ -86,6 +106,9 @@ catch {
     Write-Error -ErrorAction Continue $_
 }
 finally {
+    foreach ($name in $previousEnvironment.Keys) {
+        [Environment]::SetEnvironmentVariable($name, $previousEnvironment[$name])
+    }
     if ($started) {
         $cleaner = Join-Path $repositoryRoot 'scripts\clean-workspace.ps1'
         foreach ($mode in @('Apply', 'Check')) {

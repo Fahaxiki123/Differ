@@ -33,6 +33,7 @@ public sealed class ThemeMistContinuityTests
                 Left = -20000,
                 Top = -20000,
                 WindowStyle = WindowStyle.None,
+                ResizeMode = ResizeMode.NoResize,
                 WindowStartupLocation = WindowStartupLocation.Manual,
                 ShowActivated = false,
                 ShowInTaskbar = false
@@ -41,8 +42,9 @@ public sealed class ThemeMistContinuityTests
                 new(24, height - 40), new(width - 30, height - 80), new(width / 4, height / 4)];
             try
             {
-                window.Show();
-                window.UpdateLayout();
+                OffscreenWindowSize.Show(window);
+                Assert.Equal(new Size(width, height), root.RenderSize);
+                Assert.Equal(root.RenderSize, fog.RenderSize);
                 Assert.True(fog.Start(new Point(width - 78, 58), fog.RenderSize, true, 0));
                 themes.PrepareToggle();
                 Assert.Same(resources["Dui.Surface.Content"], root.Background);
@@ -92,15 +94,16 @@ public sealed class ThemeMistContinuityTests
                 Left = -20000,
                 Top = -20000,
                 WindowStyle = WindowStyle.None,
+                ResizeMode = ResizeMode.NoResize,
                 WindowStartupLocation = WindowStartupLocation.Manual,
                 ShowActivated = false,
                 ShowInTaskbar = false
             };
             try
             {
-                window.Show();
-                window.UpdateLayout();
+                OffscreenWindowSize.Show(window);
                 var area = fog.RenderSize;
+                Assert.Equal(new Size(width, height), area);
                 var origin = new Point(area.Width - 78, 58);
                 Assert.True(fog.Start(origin, area, dark, 0));
                 fog.RenderFrame(elapsed);

@@ -242,16 +242,41 @@ public sealed class EditorVisualStabilityTests
             };
             _window.Resources.MergedDictionaries.Add(ThemeTestSupport.Load("Themes/Light.xaml"));
             _window.Resources.MergedDictionaries.Add(ThemeTestSupport.Load("Themes/Metrics.xaml"));
-            _window.Show();
+            OffscreenWindowSize.Show(_window);
             PumpUntil(() => _view.IsEditorReady && IsCurrent);
             Browser = (WebView2)_view.FindName("Browser");
+            WaitForViewport();
         }
 
         public DiffWindowViewModel Owner { get; }
         public WebView2 Browser { get; }
         public bool IsCurrent => Owner.EditorResultsCurrent && _view.RenderedVersion == Owner.EditorSession!.Version;
         public string Script(string script) => Wait(Browser.ExecuteScriptAsync(script));
-        public void Resize(double width, double height) { _window.Width = width; _window.Height = height; _window.UpdateLayout(); }
+        public void Resize(double width, double height)
+        {
+            OffscreenWindowSize.Resize(_window, width, height);
+            WaitForViewport();
+        }
+
+        private void WaitForViewport()
+        {
+            // WebView2 and Monaco process the HWND resize asynchronously. Wait
+            // for geometry only, before any edit or paint sampling starts.
+            Assert.True(Browser.IsVisible && Browser.ActualWidth > 0 && Browser.ActualHeight > 0);
+            var ready = FormattableString.Invariant(
+                $"Math.abs(innerWidth-{Browser.ActualWidth})<=1 && Math.abs(innerHeight-{Browser.ActualHeight})<=1") +
+                " && [left,right].every(editor=>editor.getLayoutInfo().height===innerHeight && editor.getLayoutInfo().contentWidth>0)";
+            try
+            {
+                PumpUntil(() => Script(ready) == "true");
+            }
+            catch (TimeoutException exception)
+            {
+                var dimensions = Script("[innerWidth,innerHeight,devicePixelRatio,...[left,right].map(e=>[e.getLayoutInfo().width,e.getLayoutInfo().height])]");
+                throw new TimeoutException($"WebView2 host {Browser.ActualWidth}x{Browser.ActualHeight} DIP, browser and panes {dimensions}.", exception);
+            }
+        }
+
         public void WaitForPaint()
         {
             Script("window.__paintWait=false;setTimeout(()=>requestAnimationFrame(()=>window.__paintWait=true),300)");

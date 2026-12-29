@@ -30,6 +30,11 @@ jobs:
           Get-Culture | Select-Object Name
           Get-UICulture | Select-Object Name
           Get-CimInstance Win32_VideoController | Format-Table Name, CurrentHorizontalResolution, CurrentVerticalResolution
+          Write-Host "Interactive $([Environment]::UserInteractive) Session $((Get-Process -Id $PID).SessionId)"
+          Add-Type -AssemblyName PresentationFramework
+          Write-Host "WPF tracking limit $([Windows.SystemParameters]::MaximumWindowTrackWidth) x $([Windows.SystemParameters]::MaximumWindowTrackHeight) DIP"
+          [Drawing.Text.InstalledFontCollection]::new().Families.Name | Where-Object { $_ -match 'YaHei|SimSun|Consolas|Segoe UI$|Noto Sans CJK' }
+          Write-Host "Client area animations $([Windows.SystemParameters]::ClientAreaAnimation), high contrast $([Windows.SystemParameters]::HighContrast)"
           dotnet --info
           Get-ChildItem "${env:ProgramFiles(x86)}/Microsoft/EdgeWebView/Application" -ErrorAction SilentlyContinue | Select-Object Name
       - name: Verify maintenance scripts
@@ -38,7 +43,7 @@ jobs:
           ./scripts/test-clean-workspace.ps1
           ./scripts/test-update-dev-preview.ps1
       - name: Verify locked dependencies, Release build, tests and format
-        run: ./scripts/verify-and-clean.ps1 -LogDirectory "$env:RUNNER_TEMP/DifferVerification"
+        run: ./scripts/verify-and-clean.ps1 -FullDesktop -LogDirectory "$env:RUNNER_TEMP/DifferVerification"
       - name: Show verification failures
         if: failure()
         run: |
@@ -58,5 +63,7 @@ jobs:
             ${{ runner.temp }}/DifferVerification/summary.json
             ${{ runner.temp }}/DifferVerification/test.log
             ${{ runner.temp }}/DifferVerification/format.log
+            ${{ runner.temp }}/DifferVerification/caption/*-seam-evidence.json
+            ${{ runner.temp }}/DifferVerification/editor-frames/*.json
           retention-days: 7
           if-no-files-found: error

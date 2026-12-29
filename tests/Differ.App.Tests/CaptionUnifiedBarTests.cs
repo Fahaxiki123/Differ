@@ -91,9 +91,10 @@ public sealed class CaptionUnifiedBarTests
 
             try
             {
-                window.Show();
+                OffscreenWindowSize.Show(window);
                 FlushLayout(window);
                 var root = Assert.IsType<Grid>(window.Content);
+                Assert.Equal(new Size(width, height), root.RenderSize);
                 var fog = Assert.IsType<ThemeMistOverlay>(window.FindName("ThemeMist"));
                 var toggleBtn = Assert.IsType<Button>(window.FindName("ThemeToggleButton"));
                 var origin = toggleBtn.TranslatePoint(new Point(toggleBtn.ActualWidth / 2, toggleBtn.ActualHeight / 2), root);
@@ -114,7 +115,7 @@ public sealed class CaptionUnifiedBarTests
 
                     FlushLayout(window);
                     var frame = RenderElement(root);
-                    AssertSeamlessCaptionRow(frame, width, boundaries, elapsed);
+                    AssertSeamlessCaptionRow(frame, width, height, boundaries, elapsed);
                 }
 
                 // Rapid reverse mid-transition check: start again and reverse at 240 ms.
@@ -127,7 +128,7 @@ public sealed class CaptionUnifiedBarTests
                 themes.RenderTransitionFrame(240);
                 fog.RenderFrame(240);
                 FlushLayout(window);
-                AssertSeamlessCaptionRow(RenderElement(root), width, boundaries, 240);
+                AssertSeamlessCaptionRow(RenderElement(root), width, height, boundaries, 240);
 
                 // Reverse immediately back toward toDark while mid-flight.
                 Assert.True(fog.Start(origin, area, toDark, 0, automaticClock: false));
@@ -141,7 +142,7 @@ public sealed class CaptionUnifiedBarTests
                     }
 
                     FlushLayout(window);
-                    AssertSeamlessCaptionRow(RenderElement(root), width, boundaries, reverseElapsed);
+                    AssertSeamlessCaptionRow(RenderElement(root), width, height, boundaries, reverseElapsed);
                 }
             }
             finally
@@ -368,8 +369,9 @@ public sealed class CaptionUnifiedBarTests
         });
     }
 
-    private static void AssertSeamlessCaptionRow(BitmapSource frame, int width, int[] boundaries, int elapsed)
+    private static void AssertSeamlessCaptionRow(BitmapSource frame, int width, int height, int[] boundaries, int elapsed)
     {
+        Assert.Equal((width, height), (frame.PixelWidth, frame.PixelHeight));
         // Row y = 28 lies inside the 38 DIP FileTabBar, safely below the 10x10 glyphs (y = 13..23) and above y = 37 border.
         const int sampleY = 28;
         for (var x = 0; x < width; x++)
@@ -472,13 +474,14 @@ public sealed class CaptionUnifiedBarTests
 
         try
         {
-            window.Show();
+            OffscreenWindowSize.Show(window);
             PumpUntil(() => !viewModel.IsBusy && viewModel.DifferenceCount > 0, window);
             Assert.False(viewModel.HasError, viewModel.ErrorText);
             var editorView = Assert.Single(FindVisuals<CodeEditorView>(window), item => item.IsVisible);
             PumpUntil(() => editorView.IsEditorReady && viewModel.EditorResultsCurrent
                 && editorView.RenderedVersion == viewModel.EditorSession!.Version, window);
             var root = Assert.IsType<Grid>(window.Content);
+            Assert.Equal(new Size(width, height), root.RenderSize);
             var browser = RequireReadyBrowser(root);
             AssertBrowserDocumentAndScale(browser, window, basePath, minePath, readingScale);
             ExecuteScript(browser, window, "window.captionEvidenceModelIds=[original.id,modified.id];window.captionEvidencePaintReady=false;requestAnimationFrame(()=>requestAnimationFrame(()=>window.captionEvidencePaintReady=true));");
@@ -516,7 +519,7 @@ public sealed class CaptionUnifiedBarTests
                     SaveBitmap(composite, Path.Combine(outputDirectory, $"{prefix}-l2d-{elapsed}ms.png"));
                 }
 
-                lightToDarkSamples.Add(SampleSeamRow(composite, width, elapsed));
+                lightToDarkSamples.Add(SampleSeamRow(composite, width, height, elapsed));
             }
 
             fog.Stop();
@@ -554,7 +557,7 @@ public sealed class CaptionUnifiedBarTests
                     SaveBitmap(composite, Path.Combine(outputDirectory, $"{prefix}-d2l-{elapsed}ms.png"));
                 }
 
-                darkToLightSamples.Add(SampleSeamRow(composite, width, elapsed));
+                darkToLightSamples.Add(SampleSeamRow(composite, width, height, elapsed));
             }
 
             fog.Stop();
@@ -589,8 +592,9 @@ public sealed class CaptionUnifiedBarTests
         }
     }
 
-    private static object SampleSeamRow(BitmapSource bitmap, int width, int elapsed)
+    private static object SampleSeamRow(BitmapSource bitmap, int width, int height, int elapsed)
     {
+        Assert.Equal((width, height), (bitmap.PixelWidth, bitmap.PixelHeight));
         var seam156 = width - 156;
         var seam138 = width - 138;
         var left156 = ReadBgra(bitmap, seam156 - 2, 28);

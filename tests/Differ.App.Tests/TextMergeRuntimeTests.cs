@@ -33,6 +33,7 @@ public sealed class TextMergeRuntimeTests
                     basis.Replace("count: 1,", "count: 101,", StringComparison.Ordinal),
                     basis.Replace("count: 1,", "count: 201,", StringComparison.Ordinal));
                 var browser = fixture.Browser;
+                Assert.Equal("[false,false,false]", Script(browser, "[document.hidden,mergeReduceMotion.matches,mergeForcedColors.matches]"));
                 Script(browser, """
                     window.readMergePalette = () => Object.fromEntries(
                         [...mergeThemeRoot.style].filter(name => name.startsWith('--'))
@@ -184,7 +185,7 @@ public sealed class TextMergeRuntimeTests
             window.Resources.MergedDictionaries.Add(resources);
             try
             {
-                window.Show();
+                OffscreenWindowSize.Show(window);
                 var browser = (WebView2)window.FindName("Browser");
                 PumpUntil(() => window.IsEditorReady && Script(browser, "!!state && !!models.result") == "true");
                 Settle(browser);
@@ -227,7 +228,7 @@ public sealed class TextMergeRuntimeTests
                 AssertContinuousBlockChrome(browser);
                 Capture(browser, "merge-multiline-dark-wide");
                 Script(browser, "requestCommand('previous')"); Idle(browser);
-                window.Width = 720; window.UpdateLayout(); Settle(browser);
+                OffscreenWindowSize.Resize(window, 720, 900); Settle(browser);
                 AssertButtonsInsideViewport(browser);
                 Assert.Equal("true", Script(browser, "getComputedStyle(document.getElementById('sourceTabs')).display==='flex'"));
                 Script(browser, "showSource('base');editors.base.focus()"); Settle(browser);
@@ -247,7 +248,7 @@ public sealed class TextMergeRuntimeTests
                 Script(browser, "setScale(1.5)"); Settle(browser);
                 Capture(browser, "merge-before-dark-narrow-150-reading");
                 AssertButtonsInsideViewport(browser);
-                Script(browser, "setScale(1)"); window.Width = 1500; window.UpdateLayout();
+                Script(browser, "setScale(1)"); OffscreenWindowSize.Resize(window, 1500, 900);
                 theme.Apply(AppTheme.Light); window.SendTheme(); Settle(browser);
                 Script(browser, "requestCommand('mine')"); Idle(browser);
                 Assert.Equal(1, session.UnresolvedCount);
@@ -418,7 +419,7 @@ public sealed class TextMergeRuntimeTests
             Window = new MergeWindow(new TextMergeViewModel(Session, new string('我', 80), new string('基', 80), new string('对', 80)), _theme)
             { Width = 1500, Height = 900, Left = -20000, Top = -20000, ShowInTaskbar = false, WindowStartupLocation = WindowStartupLocation.Manual };
             Window.Resources.MergedDictionaries.Add(resources);
-            Window.Show(); Browser = (WebView2)Window.FindName("Browser");
+            OffscreenWindowSize.Show(Window); Browser = (WebView2)Window.FindName("Browser");
             PumpUntil(() => Window.IsEditorReady && Script(Browser, "!!state&&!sourceLayoutChanging") == "true");
             Settle(Browser);
         }
@@ -473,7 +474,7 @@ public sealed class TextMergeRuntimeTests
         window.Resources.MergedDictionaries.Add(resources);
         try
         {
-            window.Show();
+            OffscreenWindowSize.Show(window);
             var browser = (WebView2)window.FindName("Browser");
             PumpUntil(() => window.IsEditorReady && Script(browser, "!!state&&!sourceLayoutChanging") == "true");
             AssertSourceColumns(browser, shown);
@@ -491,7 +492,7 @@ public sealed class TextMergeRuntimeTests
         window.Resources.MergedDictionaries.Add(resources);
         try
         {
-            window.Show();
+            OffscreenWindowSize.Show(window);
             var browser = (WebView2)window.FindName("Browser");
             PumpUntil(() => window.IsEditorReady && Script(browser, "!!state") == "true");
             var version = session.Version;

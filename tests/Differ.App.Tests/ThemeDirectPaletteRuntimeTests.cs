@@ -33,6 +33,7 @@ public sealed class ThemeDirectPaletteRuntimeTests
         ThemeTestSupport.RunSta(() =>
         {
             using var fixture = new Fixture();
+            Assert.Equal("[false,false,false]", fixture.Script("[document.hidden,reduceThemeMotion.matches,forceThemeColors.matches]"));
             var resources = new ResourceDictionary();
             using var themes = ThemeTestSupport.CreateService(resources, new FakeSystemThemeMonitor(AppTheme.Light));
             themes.InitializeFromSystem();
@@ -99,6 +100,7 @@ public sealed class ThemeDirectPaletteRuntimeTests
             // Both the selection and the Lua language service can invalidate a rendered
             // line. Start the transition from an actual, stable syntax-coloured frame.
             fixture.WaitForSelectedSyntax();
+            Assert.Equal("[false,false,false]", fixture.Script("[document.hidden,reduceThemeMotion.matches,forceThemeColors.matches]"));
             var originalState = fixture.ModelState();
             var initial = fixture.ReadBodyColour();
             var tokenClasses = fixture.VisibleTokenClasses();
@@ -224,7 +226,7 @@ public sealed class ThemeDirectPaletteRuntimeTests
             };
             _window.Resources.MergedDictionaries.Add(ThemeTestSupport.Load("Themes/Light.xaml"));
             _window.Resources.MergedDictionaries.Add(ThemeTestSupport.Load("Themes/Metrics.xaml"));
-            _window.Show();
+            OffscreenWindowSize.Show(_window);
             PumpUntil(() => _view.IsEditorReady && Owner.EditorResultsCurrent && _view.RenderedVersion == Owner.EditorSession!.Version);
             Browser = Assert.IsType<WebView2>(_view.FindName("Browser"));
             PumpUntil(() => Script("Array.from(document.querySelectorAll('.view-line span')).filter(element=>element.isConnected&&element.textContent.trim()==='return'&&!element.classList.contains('mtk1')).length>=2") == "true");
