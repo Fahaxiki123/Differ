@@ -100,7 +100,7 @@ public sealed class ComparisonScrollRailTests
     [Fact]
     public void WordDiffViewUsesUnifiedSixteenDipRailWithoutDuplicateVerticalScrollBar()
     {
-        ThemeTestSupport.RunSta(() =>
+        RunOnDispatcher(() =>
         {
             var tempDir = Path.Combine(Path.GetTempPath(), "Differ.App.Tests", Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(tempDir);
@@ -126,9 +126,7 @@ public sealed class ComparisonScrollRailTests
                 var viewModel = workspace.AddSession(CreateSession(basePath, minePath, "sample.docx"));
                 try
                 {
-                    window.Show();
-                    PumpUntil(() => !viewModel.IsBusy && viewModel.DifferenceCount > 0, window);
-                    FlushLayout(window);
+                    ShowAndWaitForComparison(viewModel, window);
 
                     Assert.DoesNotContain(FindVisuals<DiffOverviewView>(window), view => view.IsVisible);
                     var wordView = Assert.Single(FindVisuals<WordDiffView>(window), view => view.IsVisible);
@@ -169,7 +167,7 @@ public sealed class ComparisonScrollRailTests
     [Fact]
     public void BinaryFallbackTextViewUsesUnifiedSixteenDipRailWithoutDuplicateScrollBars()
     {
-        ThemeTestSupport.RunSta(() =>
+        RunOnDispatcher(() =>
         {
             var tempDir = Path.Combine(Path.GetTempPath(), "Differ.App.Tests", Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(tempDir);
@@ -200,9 +198,7 @@ public sealed class ComparisonScrollRailTests
                 var viewModel = workspace.AddSession(CreateSession(basePath, minePath, "payload.bin"));
                 try
                 {
-                    window.Show();
-                    PumpUntil(() => !viewModel.IsBusy && viewModel.DifferenceCount > 0, window);
-                    FlushLayout(window);
+                    ShowAndWaitForComparison(viewModel, window);
 
                     Assert.DoesNotContain(FindVisuals<DiffOverviewView>(window), view => view.IsVisible);
                     var textView = Assert.Single(FindVisuals<TextDiffView>(window), view => view.IsVisible);
@@ -327,16 +323,49 @@ public sealed class ComparisonScrollRailTests
         return dictionary;
     }
 
-    private static void PumpUntil(Func<bool> condition, Window window)
+    private static void RunOnDispatcher(Action action)
     {
-        var deadline = DateTime.UtcNow.AddSeconds(15);
-        while (!condition())
+        // The STA test host runs a work queue, not Application.Run. Install the
+        // WPF synchronization context before AddSession starts its async load.
+        ThemeTestSupport.RunSta(() =>
         {
-            Assert.True(DateTime.UtcNow < deadline, "Timed out waiting for comparison view.");
-            FlushLayout(window);
-            Thread.Sleep(15);
+            var prior = SynchronizationContext.Current;
+            try
+            {
+                SynchronizationContext.SetSynchronizationContext(
+                    new DispatcherSynchronizationContext(Dispatcher.CurrentDispatcher));
+                action();
+            }
+            finally { SynchronizationContext.SetSynchronizationContext(prior); }
+        });
+    }
+
+    private static void ShowAndWaitForComparison(DiffWindowViewModel tab, Window window)
+    {
+        var offDispatcher = 0;
+        void TrackPublication(object? sender, System.ComponentModel.PropertyChangedEventArgs args)
+        {
+            if (!window.Dispatcher.CheckAccess()) Interlocked.Exchange(ref offDispatcher, 1);
         }
-        FlushLayout(window);
+
+        tab.PropertyChanged += TrackPublication;
+        try
+        {
+            OffscreenWindowSize.Show(window);
+            var deadline = DateTime.UtcNow.AddSeconds(15);
+            while (tab.IsBusy || tab.DifferenceCount == 0)
+            {
+                Assert.False(tab.HasError, tab.ErrorText);
+                Assert.True(DateTime.UtcNow < deadline,
+                    $"Timed out: busy={tab.IsBusy}, differences={tab.DifferenceCount}, status={tab.StatusText}");
+                FlushLayout(window);
+                Thread.Sleep(15);
+            }
+            FlushLayout(window);
+            Assert.False(tab.HasError, tab.ErrorText);
+            Assert.Equal(0, Volatile.Read(ref offDispatcher));
+        }
+        finally { tab.PropertyChanged -= TrackPublication; }
     }
 
     private static void FlushLayout(Window window)
