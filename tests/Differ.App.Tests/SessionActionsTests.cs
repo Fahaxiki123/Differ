@@ -107,21 +107,40 @@ public sealed class SessionActionsTests
     }
 
     [Fact]
-    public async Task ClosingCancelsRefreshAndReclaimsItsCandidateAsync()
+    public Task ClosingCancelsRefreshAndReclaimsItsCandidateAsync() =>
+        VerifyCanceledRefreshAsync(holdCandidate: false);
+
+    [Fact]
+    public Task ClosingReclaimsTheCandidateAfterAReaderReleasesItsHandleAsync() =>
+        VerifyCanceledRefreshAsync(holdCandidate: true);
+
+    private static async Task VerifyCanceledRefreshAsync(bool holdCandidate)
     {
         using var fixture = await Fixture.CreateAsync();
         await fixture.ViewModel.LoadAsync();
         await File.WriteAllTextAsync(fixture.MinePath, "waiting");
         var original = fixture.ViewModel.Session;
+        var document = fixture.ViewModel.CurrentDocument;
         var refresh = fixture.ViewModel.RefreshMineAsync();
-        await fixture.Adapter.Started.Task.WaitAsync(TimeSpan.FromSeconds(3));
+        var candidate = await fixture.Adapter.Started.Task.WaitAsync(TimeSpan.FromSeconds(3));
 
-        fixture.ViewModel.Dispose();
-        await refresh.WaitAsync(TimeSpan.FromSeconds(3));
+        Assert.NotEqual(original.MineSnapshotPath, candidate);
+        using (var reader = holdCandidate ? File.OpenRead(candidate) : null)
+        {
+            fixture.ViewModel.Dispose();
+            await refresh.WaitAsync(TimeSpan.FromSeconds(3));
+            await fixture.Adapter.Canceled.Task.WaitAsync(TimeSpan.FromSeconds(3));
+            if (reader is not null) Assert.True(File.Exists(candidate));
+        }
 
+        Assert.Same(original, fixture.ViewModel.Session);
+        Assert.Same(document, fixture.ViewModel.CurrentDocument);
+        await fixture.Cleanup.WaitForRetriesAsync().WaitAsync(TimeSpan.FromSeconds(3));
         Assert.Single(Directory.GetDirectories(fixture.Store.RootPath));
         Assert.True(Directory.Exists(original.SessionDirectoryPath));
+        Assert.False(File.Exists(candidate));
         Assert.Equal("first", await File.ReadAllTextAsync(original.MineSnapshotPath));
+        Assert.Equal("waiting", await File.ReadAllTextAsync(fixture.MinePath));
     }
 
     [Fact]
@@ -145,10 +164,11 @@ public sealed class SessionActionsTests
         private readonly string _root;
         private readonly ComparisonLoadScheduler _scheduler;
         private Fixture(string root, ExternalDiffSessionStore store, ControlledAdapter adapter,
-            ComparisonLoadScheduler scheduler, DiffWindowViewModel viewModel, UserPreferencesService preferences)
+            ComparisonLoadScheduler scheduler, DiffWindowViewModel viewModel, UserPreferencesService preferences,
+            SnapshotCleanupService cleanup)
         {
             _root = root; Store = store; Adapter = adapter; _scheduler = scheduler;
-            ViewModel = viewModel; Preferences = preferences;
+            ViewModel = viewModel; Preferences = preferences; Cleanup = cleanup;
         }
         public string BasePath => Path.Combine(_root, "base.txt");
         public string MinePath => Path.Combine(_root, "mine.txt");
@@ -156,6 +176,7 @@ public sealed class SessionActionsTests
         public ControlledAdapter Adapter { get; }
         public DiffWindowViewModel ViewModel { get; }
         public UserPreferencesService Preferences { get; }
+        public SnapshotCleanupService Cleanup { get; }
 
         public static async Task<Fixture> CreateAsync()
         {
@@ -177,15 +198,19 @@ public sealed class SessionActionsTests
             var viewModel = new DiffWindowViewModel(new DiffCoordinator([adapter]), scheduler, session,
                 NullLogger<DiffWindowViewModel>.Instance, _ => { });
             var preferences = new UserPreferencesService(Path.Combine(root, "preferences.json"));
-            viewModel.ConfigureActions(store, item => store.TryDelete(item), preferences,
+            // Match workspace retirement. A temporary sharing violation must
+            // remain owned by cleanup instead of losing TryDelete's false result.
+            var cleanup = new SnapshotCleanupService(store, NullLogger<SnapshotCleanupService>.Instance);
+            viewModel.ConfigureActions(store, cleanup.DeleteOrQueue, preferences,
                 () => [basePath, minePath, viewModel.Session.BaseSnapshotPath, viewModel.Session.MineSnapshotPath]);
-            return new Fixture(root, store, adapter, scheduler, viewModel, preferences);
+            return new Fixture(root, store, adapter, scheduler, viewModel, preferences, cleanup);
         }
 
         public void Dispose()
         {
             ViewModel.Dispose();
             _scheduler.Dispose();
+            Cleanup.Dispose();
             Preferences.Dispose();
             Directory.Delete(_root, recursive: true);
         }
@@ -193,7 +218,8 @@ public sealed class SessionActionsTests
 
     internal sealed class ControlledAdapter : IFileDiffAdapter
     {
-        public TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource<string> Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource Canceled { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public FileKind FileKind => FileKind.Text;
         public bool CanHandle(string path) => true;
         public async Task<DiffDocument> CompareAsync(DiffRequest request, CancellationToken cancellationToken)
@@ -203,8 +229,16 @@ public sealed class SessionActionsTests
             if (newValue == "broken") throw new InvalidOperationException("Simulated parse failure");
             if (newValue == "waiting")
             {
-                Started.TrySetResult();
-                await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+                Started.TrySetResult(request.CurrentFilePath!);
+                try
+                {
+                    await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                    Canceled.TrySetResult();
+                    throw;
+                }
             }
             var nodes = new[] { new DiffNode { StableId = "row:1", Path = "1", Kind = DiffKind.Modified,
                 OldIndex = 1, NewIndex = 1, OldValue = oldValue, NewValue = newValue } };

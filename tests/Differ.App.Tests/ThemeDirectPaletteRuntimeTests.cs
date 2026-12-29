@@ -33,6 +33,7 @@ public sealed class ThemeDirectPaletteRuntimeTests
         ThemeTestSupport.RunSta(() =>
         {
             using var fixture = new Fixture();
+            Wait(BrowserMotionPreference.SetAsync(fixture.Browser, reduced: false));
             Assert.Equal("[false,false,false]", fixture.Script("[document.hidden,reduceThemeMotion.matches,forceThemeColors.matches]"));
             var resources = new ResourceDictionary();
             using var themes = ThemeTestSupport.CreateService(resources, new FakeSystemThemeMonitor(AppTheme.Light));
@@ -71,6 +72,29 @@ public sealed class ThemeDirectPaletteRuntimeTests
     }
 
     [Fact]
+    public void ReducedMotionCommitsTheTargetImmediatelyAndPreservesTheDocument()
+    {
+        ThemeTestSupport.RunSta(() =>
+        {
+            using var fixture = new Fixture();
+            Wait(BrowserMotionPreference.SetAsync(fixture.Browser, reduced: true));
+            var state = fixture.ModelState();
+            var dark = Color.FromRgb(23, 24, 28);
+            Assert.NotEqual(Rgba(dark), fixture.ReadBodyColour());
+            fixture.Prepare(dark, Color.FromRgb(26, 28, 33), Color.FromRgb(245, 245, 247));
+            Assert.Equal(Rgba(dark), fixture.ReadBodyColour());
+            Assert.Equal("true", fixture.Script("""
+                reduceThemeMotion.matches && themeMistCanvas.hidden && themeColorTimer === null &&
+                themeSyntaxBridge === null && preparedThemeMotion === null && themePaletteTarget === null &&
+                themePaletteTransitions.length === 0
+                """));
+            Assert.Equal(state, fixture.ModelState());
+            fixture.AssertNoRootCssTransition();
+            fixture.AssertBusinessColoursKeepPriority();
+        });
+    }
+
+    [Fact]
     public void BrowserParsesSupportedColourSyntaxAndMatchesPremultipliedToEvenRounding()
     {
         ThemeTestSupport.RunSta(() =>
@@ -100,6 +124,7 @@ public sealed class ThemeDirectPaletteRuntimeTests
             // Both the selection and the Lua language service can invalidate a rendered
             // line. Start the transition from an actual, stable syntax-coloured frame.
             fixture.WaitForSelectedSyntax();
+            Wait(BrowserMotionPreference.SetAsync(fixture.Browser, reduced: false));
             Assert.Equal("[false,false,false]", fixture.Script("[document.hidden,reduceThemeMotion.matches,forceThemeColors.matches]"));
             var originalState = fixture.ModelState();
             var initial = fixture.ReadBodyColour();

@@ -67,6 +67,26 @@ try {
     Assert-True ((Get-Content (Join-Path $logs 'build.log') -Raw).Contains('--no-restore')) 'Build must reuse the locked restore.'
     $results.Add('Success executes all required commands and reentrant-lock cleanup in order')
 
+    $complete = Join-Path $PSScriptRoot 'check-complete-tests.ps1'
+    $project = Join-Path $root 'tests\Example.Tests'
+    $reports = Join-Path $logs 'test-results'
+    New-Item -ItemType Directory -Path $project, $reports -Force | Out-Null
+    New-Item -ItemType File -Path (Join-Path $project 'Example.Tests.csproj') | Out-Null
+    $valid = '<TestRun><Results><UnitTestResult testName="test" outcome="Passed" /></Results><TestDefinitions><UnitTest storage="Example.Tests.dll" /></TestDefinitions><ResultSummary><Counters total="1" passed="1" /></ResultSummary></TestRun>'
+    $trx = Join-Path $reports 'example.trx'
+    $valid | Set-Content -LiteralPath $trx
+    $total = & $complete -WorkspaceRoot $root -LogDirectory $logs
+    Assert-True ($total -eq 1) 'A complete test report must pass.'
+    foreach ($invalid in @($valid.Replace('Passed', 'NotExecuted'), $valid.Replace('passed="1"', 'passed="0"'),
+        $valid.Replace('total="1"', 'total="2"'), $valid.Replace('Example.Tests.dll', 'Unknown.dll'))) {
+        $invalid | Set-Content -LiteralPath $trx
+        $rejected = $false
+        try { & $complete -WorkspaceRoot $root -LogDirectory $logs }
+        catch { $rejected = $true }
+        Assert-True $rejected 'Incomplete or unexpected test report accepted.'
+    }
+    $results.Add('Full desktop verification enforces project identity and complete, unskipped TRX results')
+
     $checker = Join-Path $PSScriptRoot 'check-restore-audit.ps1'
     $audit = Join-Path $temporary 'audit.log'
     $existing = "warning NU1902: Package 'SixLabors.ImageSharp' 2.1.10 has an advisory https://github.com/advisories/GHSA-gwg2-r3hj-4w44"

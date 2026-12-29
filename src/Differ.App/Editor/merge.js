@@ -6,6 +6,7 @@ let flushRequests = [], activeSource = 'mine', readingScale = 1, decorationIds =
 let rejectedDraft = false;
 let showBase = false, preferenceSequence = 0, preferenceAcknowledgement = 0, preferenceWarning = '';
 let sourceLayoutChanging = false, sourceLayoutGeneration = 0;
+let threePaneOffsets = null;
 let zoneSignature = '', scrollSync = false, lastFocused = 'result';
 let resultPointerDown = null;
 const decisionCommands = new Set(['mine', 'base', 'theirs', 'confirm']);
@@ -32,6 +33,7 @@ require(['vs/editor/editor.main'], function () {
         editors[side].onDidFocusEditorText(() => { lastFocused = side; });
         editors[side].onDidScrollChange(event => {
             if (scrollSync || sourceLayoutChanging || !isEditorVisible(side)) return;
+            if (event.scrollLeftChanged) threePaneOffsets = null;
             scrollSync = true;
             try {
                 for (const other of Object.keys(editors)) {
@@ -130,6 +132,7 @@ function handleResultMouseUp(event) {
 function setScale(value) {
     const scale = Math.max(.7, Math.min(2, Math.round(value * 10) / 10));
     if (scale === readingScale) return;
+    threePaneOffsets = null;
     invalidateMergeThemeMotion();
     readingScale = scale;
     for (const editor of Object.values(editors)) editor.updateOptions({ fontSize: 15 * readingScale, lineHeight: 24 * readingScale });
@@ -139,6 +142,7 @@ function setScale(value) {
 function showSource(side) {
     if (side === 'base' && !showBase) side = 'mine';
     const previous = activeSource;
+    if (previous !== side) threePaneOffsets = null;
     const anchor = editors[previous] && isEditorVisible(previous)
         ? { top: editors[previous].getScrollTop(), left: editors[previous].getScrollLeft() } : null;
     activeSource = side;
@@ -169,6 +173,12 @@ function setShowBase(value, persist = false) {
     const baseWasActive = activeSource === 'base';
     const sourceViews = Object.fromEntries(['mine', 'base', 'theirs'].map(side => [side, editors[side]?.saveViewState()]));
     const baseHadFocus = editors.base?.hasTextFocus();
+    // In two-pane mode a line can fit entirely. Monaco then clamps its scroll
+    // offset to zero. Preserve each source separately until the next user scroll.
+    const restore = value && persist ? threePaneOffsets : null;
+    threePaneOffsets = showBase && !value && isEditorVisible('base') && isEditorVisible('mine')
+        ? { mine: editors.mine.getScrollLeft(), theirs: editors.theirs.getScrollLeft() }
+        : null;
     showBase = !!value;
     sourceLayoutChanging = true;
     const generation = ++sourceLayoutGeneration;
@@ -187,7 +197,21 @@ function setShowBase(value, persist = false) {
     }
     if (baseHadFocus && !showBase) editors.mine.focus();
     requestAnimationFrame(() => requestAnimationFrame(() => {
-        if (generation === sourceLayoutGeneration) sourceLayoutChanging = false;
+        if (generation !== sourceLayoutGeneration) return;
+        try {
+            // A newly visible editor only knows its real line widths after
+            // layout. Reapply before enabling scroll propagation so a short
+            // pane cannot pull the others back to the start.
+            if (showBase && persist && isEditorVisible('base')) {
+                if (restore) {
+                    for (const side of ['mine', 'theirs']) {
+                        if (isEditorVisible(side)) editors[side].setScrollLeft(restore[side]);
+                    }
+                }
+                if (isEditorVisible(reference))
+                    editors.base.setScrollLeft(editors[reference].getScrollLeft());
+            }
+        } finally { sourceLayoutChanging = false; }
     }));
     if (persist) post({ type: 'showBase', value: showBase, sequence: ++preferenceSequence });
 }
@@ -364,6 +388,7 @@ function renderState(message) {
         decorationIds[side] = editors[side].deltaDecorations(decorationIds[side], decorations);
     }
     if (message.navigate && selected) {
+        threePaneOffsets = null;
         scrollSync = true;
         try {
             const sources = ['mine', 'base', 'theirs'].filter(isEditorVisible);

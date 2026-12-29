@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.IO;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Windows;
 using System.Windows.Threading;
 using Differ.App.Services;
@@ -46,6 +47,71 @@ public sealed class EditorVisualStabilityTests
             Assert.Equal(text.Insert(offset, "ab中c"), fixture.Owner.EditorSession!.Text);
             Assert.True(fixture.Owner.CanEditorUndo);
             Assert.Equal("true", fixture.Script("modified===window.__observedModel&&monaco.editor.getModels().length===2"));
+        });
+    }
+
+    [Fact]
+    public void NarrowPaneGainsExactlyOneHorizontalScrollbarWithoutMovingTheAnchor()
+    {
+        ThemeTestSupport.RunSta(() =>
+        {
+            using var fixture = new Fixture(string.Empty, CreateLines(160));
+            fixture.Owner.DisplayMode = DiffDisplayMode.Context;
+            Wait(fixture.Owner.SetEditModeAsync(true));
+            fixture.Script("right.setPosition({lineNumber:3,column:1});right.pushUndoStop();");
+            fixture.WaitForPaint();
+
+            // Leave a few pixels of spare width in each pane. Measure the real
+            // Monaco font and gutter layout instead of assuming a desktop DPI.
+            var spare = JsonSerializer.Deserialize<int>(fixture.Script("right.getLayoutInfo().contentWidth-right.getContentWidth()"));
+            Assert.True(spare > 6, $"The initial pane must fit the sample before narrowing. Spare width {spare}px.");
+            fixture.Resize(1250 - (spare - 6) * 2, 720);
+            fixture.WaitForPaint();
+            var initial = fixture.Owner.EditorSession!.Text;
+            var offset = JsonSerializer.Deserialize<int>(fixture.Script("modified.getOffsetAt({lineNumber:3,column:1})"));
+            fixture.StartFrames("Item012");
+            fixture.Script("""
+                window.__inputDone=false;
+                (async()=>{
+                  for(const text of ['a','b','中','c']){
+                    right.trigger('keyboard','type',{text});
+                    await new Promise(resolve=>setTimeout(resolve,100));
+                  }
+                  right.pushUndoStop();window.__inputDone=true;
+                })();
+                """);
+            PumpUntil(() => fixture.Script("window.__inputDone===true") == "true" && fixture.IsCurrent);
+            fixture.WaitForPaint();
+            using var capture = fixture.StopFrames("typing-narrow-scrollbar");
+            var baseline = capture.RootElement.GetProperty("baseline");
+            var frames = capture.RootElement.GetProperty("frames").EnumerateArray().ToArray();
+            var width = baseline.GetProperty("viewportWidth").GetInt32();
+            var height = baseline.GetProperty("scrollHeight").GetInt32();
+            var bar = baseline.GetProperty("horizontalScrollbarHeight").GetInt32();
+            Assert.True(bar > 0);
+            Assert.Equal(width, baseline.GetProperty("scrollWidth").GetInt32());
+            Assert.Equal(160 * baseline.GetProperty("lineHeight").GetInt32(), height);
+            Assert.True(frames.Length >= 5);
+            Assert.Contains(frames, frame => frame.GetProperty("pending").GetBoolean() || !frame.GetProperty("current").GetBoolean());
+            Assert.True(frames[^1].GetProperty("scrollWidth").GetInt32() > width, "Typing must cause actual horizontal overflow.");
+            foreach (var frame in frames)
+            {
+                var overflowing = frame.GetProperty("scrollWidth").GetInt32() > width;
+                Assert.Equal(width, frame.GetProperty("viewportWidth").GetInt32());
+                Assert.Equal(baseline.GetProperty("viewportHeight").GetInt32(), frame.GetProperty("viewportHeight").GetInt32());
+                Assert.Equal(160, frame.GetProperty("modelLineCount").GetInt32());
+                Assert.Equal(bar, frame.GetProperty("horizontalScrollbarHeight").GetInt32());
+                Assert.Equal(height + (overflowing ? bar : 0), frame.GetProperty("scrollHeight").GetInt32());
+                Assert.True(frame.GetProperty("lineVisible").GetBoolean());
+                Assert.True(frame.GetProperty("sameModel").GetBoolean());
+                Assert.Equal(baseline.GetProperty("top").GetDouble(), frame.GetProperty("top").GetDouble());
+                Assert.Equal(baseline.GetProperty("scrollTop").GetDouble(), frame.GetProperty("scrollTop").GetDouble());
+                Assert.Equal(baseline.GetProperty("missingZoneHeight").GetDouble(), frame.GetProperty("missingZoneHeight").GetDouble());
+                Assert.True(frame.GetProperty("missingZoneHeight").GetDouble() > 0);
+                Assert.Equal(baseline.GetProperty("background").GetString(), frame.GetProperty("background").GetString());
+                Assert.Equal(baseline.GetProperty("textPaint").GetString(), frame.GetProperty("textPaint").GetString());
+            }
+            Assert.Equal(initial.Insert(offset, "ab中c"), fixture.Owner.EditorSession!.Text);
         });
     }
 
@@ -297,7 +363,13 @@ public sealed class EditorVisualStabilityTests
                   const background=box?backgrounds.find(node=>{const r=node.getBoundingClientRect();return r.top<=box.top+2&&r.bottom>=box.top+2;}):null;
                   const paints=line?[...line.querySelectorAll('span')].filter(node=>!node.children.length&&node.textContent.trim()).map(node=>{const s=getComputedStyle(node);return [node.textContent,s.color,s.fontWeight].join('|');}):[];
                   const zone=[...window.__zoneEditor.getDomNode().querySelectorAll('.missing-zone')].reduce((sum,node)=>sum+node.getBoundingClientRect().height,0);
+                  const layout=right.getLayoutInfo(),font=right.getOption(monaco.editor.EditorOption.fontInfo);
                   return {t:performance.now(),pending:hasPendingText,current:projectionVersion===version&&!hasPendingText,
+                    innerWidth,innerHeight,devicePixelRatio,paneWidth:layout.width,viewportWidth:layout.contentWidth,viewportHeight:layout.height,
+                    contentWidth:right.getContentWidth(),contentHeight:right.getContentHeight(),scrollWidth:right.getScrollWidth(),scrollLeft:right.getScrollLeft(),
+                    horizontalScrollbarHeight:layout.horizontalScrollbarHeight,scrollBeyondLastColumn:right.getOption(monaco.editor.EditorOption.scrollBeyondLastColumn),
+                    fontFamily:font.fontFamily,fontSize:font.fontSize,halfwidth:font.typicalHalfwidthCharacterWidth,fullwidth:font.typicalFullwidthCharacterWidth,
+                    lineHeight:font.lineHeight,modelLineCount:modified.getLineCount(),line3Length:modified.getLineCount()>=3?modified.getLineLength(3):null,
                     lineVisible:!!line,top:box?box.top-root.top:-1,scrollTop:right.getScrollTop(),scrollHeight:right.getScrollHeight(),background:background?getComputedStyle(background).backgroundColor:'none',
                     textPaint:paints.join(';'),sameModel:modified===window.__observedModel,missingZoneHeight:zone,
                     sameZoneNode:window.__zoneEditor.getDomNode().querySelector('.missing-zone')===window.__observedZone};
@@ -311,7 +383,18 @@ public sealed class EditorVisualStabilityTests
         public JsonDocument StopFrames(string name)
         {
             var json = Script("window.__captureFrames=false;({baseline:window.__baselinePaint,frames:window.__paintFrames})");
-            SaveEvidence(name, json);
+            // Keep exact token-by-token comparisons in memory. The optional
+            // external fixture must not put document text into CI artifacts.
+            var evidence = JsonNode.Parse(json)!;
+            var baseline = evidence["baseline"]!;
+            var paint = baseline["textPaint"]!.GetValue<string>();
+            foreach (var sample in evidence["frames"]!.AsArray().Prepend(baseline))
+            {
+                var frame = sample!.AsObject();
+                frame["sameTextPaint"] = frame["textPaint"]!.GetValue<string>() == paint;
+                frame.Remove("textPaint");
+            }
+            SaveEvidence(name, evidence.ToJsonString());
             return JsonDocument.Parse(json);
         }
 

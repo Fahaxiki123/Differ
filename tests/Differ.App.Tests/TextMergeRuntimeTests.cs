@@ -33,6 +33,7 @@ public sealed class TextMergeRuntimeTests
                     basis.Replace("count: 1,", "count: 101,", StringComparison.Ordinal),
                     basis.Replace("count: 1,", "count: 201,", StringComparison.Ordinal));
                 var browser = fixture.Browser;
+                Wait(BrowserMotionPreference.SetAsync(browser, reduced: false));
                 Assert.Equal("[false,false,false]", Script(browser, "[document.hidden,mergeReduceMotion.matches,mergeForcedColors.matches]"));
                 Script(browser, """
                     window.readMergePalette = () => Object.fromEntries(
@@ -136,6 +137,44 @@ public sealed class TextMergeRuntimeTests
                 Assert.Equal(status.GetProperty("expectedColor").GetString(), status.GetProperty("actualColor").GetString());
                 Assert.Equal(status.GetProperty("before").GetString(), status.GetProperty("after").GetString());
                 Assert.True(status.GetProperty("sameModels").GetBoolean());
+                Assert.Equal(version, fixture.Session.Version);
+                Assert.Equal(text, fixture.Session.ResultText);
+            }
+            finally { SynchronizationContext.SetSynchronizationContext(oldContext); }
+        });
+    }
+
+    [Fact]
+    public void ReducedMotionCommitsMergeColoursImmediatelyWithoutChangingModels()
+    {
+        ThemeTestSupport.RunSta(() =>
+        {
+            var oldContext = SynchronizationContext.Current;
+            SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());
+            try
+            {
+                using var fixture = new InteractionFixture("old", "mine", "theirs");
+                var browser = fixture.Browser;
+                Wait(BrowserMotionPreference.SetAsync(browser, reduced: true));
+                var version = fixture.Session.Version;
+                var text = fixture.Session.ResultText;
+                Assert.Equal("true", Script(browser, """
+                    (() => {
+                        const saved = Object.values(models);
+                        const versions = saved.map(model => model.getAlternativeVersionId());
+                        const palette = Object.fromEntries([...mergeThemeRoot.style].filter(key => key.startsWith('--'))
+                            .map(key => [key.slice(2), mergeThemeRoot.style.getPropertyValue(key)]));
+                        if (palette.background === '#fafafa') return false;
+                        palette.background = '#fafafa';
+                        applyMergeTheme({dark:false, palette,
+                            mist:{x:.8,y:.04,width:1,height:1,transitionId:421}});
+                        return mergeReduceMotion.matches && mergeMistCanvas.hidden && mergeThemeMotion === null &&
+                            !document.querySelector('.differ-merge-token-colors') &&
+                            mergeThemeRoot.style.getPropertyValue('--background') === palette.background &&
+                            Object.values(models).every((model,i) => model === saved[i] &&
+                                model.getAlternativeVersionId() === versions[i]);
+                    })()
+                    """));
                 Assert.Equal(version, fixture.Session.Version);
                 Assert.Equal(text, fixture.Session.ResultText);
             }
@@ -373,7 +412,8 @@ public sealed class TextMergeRuntimeTests
                     Script(browser, "el('mineChoice').click()"); Idle(browser);
                     Assert.Equal(1, owner.SelectedBlock);
                     Capture(browser, "interaction-mixed-choices-wide");
-                    fixture.Window.Width = 720; fixture.Window.UpdateLayout(); Settle(browser);
+                    OffscreenWindowSize.Resize(fixture.Window, 720, 900); Settle(browser);
+                    Assert.Equal("true", Script(browser, "getComputedStyle(el('sourceTabs')).display==='flex'"));
                     Script(browser, "setScale(1.5)"); Settle(browser);
                     AssertButtonsInsideViewport(browser);
                     Capture(browser, "interaction-mixed-choices-narrow-150-reading");
@@ -444,6 +484,70 @@ public sealed class TextMergeRuntimeTests
         Settle(browser);
     }
 
+    [Fact]
+    public void RestoringBaseRecoversTheOffsetThatTwoWiderPanesCouldNotDisplay()
+    {
+        ThemeTestSupport.RunSta(() =>
+        {
+            var context = SynchronizationContext.Current;
+            SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());
+            try
+            {
+                using var fixture = new InteractionFixture("original", new string('W', 46), "theirs");
+                var browser = fixture.Browser;
+                OffscreenWindowSize.Resize(fixture.Window, 1040, 780);
+                Settle(browser);
+                ToggleBase(browser, true);
+                const string range = "(editors.mine.getScrollWidth()-editors.mine.getLayoutInfo().contentWidth)";
+                const string left = "[editors.mine.getScrollLeft(),editors.theirs.getScrollLeft()]";
+                PumpUntil(() => Script(browser, range + " >= 21 && isEditorVisible('base')") == "true");
+                Script(browser, "editors.mine.setScrollLeft(21)");
+                Settle(browser);
+                Assert.Equal("[21,0]", Script(browser, left));
+                ToggleBase(browser, false);
+                Assert.Equal("0", Script(browser, range));
+                Assert.Equal("[0,0]", Script(browser, left));
+                ToggleBase(browser, true);
+                Assert.Equal("[21,0]", Script(browser, left));
+                Assert.Equal(1, fixture.Session.UnresolvedCount);
+            }
+            finally { SynchronizationContext.SetSynchronizationContext(context); }
+        });
+    }
+
+    [Fact]
+    public void TogglingBaseKeepsHorizontalPositionWithLongContextVisibleInEveryPane()
+    {
+        ThemeTestSupport.RunSta(() =>
+        {
+            var oldContext = SynchronizationContext.Current;
+            SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());
+            try
+            {
+                var lines = Enumerable.Range(1, 50).Select(i => $"common {i}").ToArray();
+                lines[14] = "original";
+                lines[15] = new string('宽', 300);
+                var basis = string.Join('\n', lines);
+                using var fixture = new InteractionFixture(basis,
+                    basis.Replace("original", "mine", StringComparison.Ordinal),
+                    basis.Replace("original", "theirs", StringComparison.Ordinal));
+                ToggleBase(fixture.Browser, true);
+                Assert.Equal(1, fixture.Session.UnresolvedCount);
+                AssertTogglePreservesResult(fixture.Browser, fixture.Window.ViewModel);
+
+                // A new scroll in two-pane mode takes precedence over the saved
+                // three-pane position, even when the old offset was zero.
+                ToggleBase(fixture.Browser, false);
+                Script(fixture.Browser, "editors.mine.setScrollLeft(200)");
+                Settle(fixture.Browser);
+                AssertHorizontalPosition(fixture.Browser, false);
+                ToggleBase(fixture.Browser, true);
+                AssertHorizontalPosition(fixture.Browser, true);
+            }
+            finally { SynchronizationContext.SetSynchronizationContext(oldContext); }
+        });
+    }
+
     private static void AssertTogglePreservesResult(WebView2 browser, TextMergeViewModel owner)
     {
         var version = owner.Session.Version;
@@ -451,11 +555,46 @@ public sealed class TextMergeRuntimeTests
         var selected = owner.SelectedBlock;
         var dirty = owner.Session.IsDirty;
         var canUndo = owner.Session.CanUndo;
+        // First exercise the original conflict viewport, including any short
+        // lines for which a wider source pane has no horizontal scroll range.
+        Settle(browser);
+        var conflictPositions = Script(browser, "['mine','theirs','result'].map(side=>[editors[side].getScrollTop(),editors[side].getScrollLeft()])");
+        ToggleBase(browser, false);
+        ToggleBase(browser, true);
+        Assert.Equal(conflictPositions, Script(browser, "['mine','theirs','result'].map(side=>[editors[side].getScrollTop(),editors[side].getScrollLeft()])"));
+
+        // Monaco only measures rendered lines. Reveal the shared context in
+        // all panes, accounting for edits that shifted it in the result.
+        Assert.Equal("true", Script(browser, """
+            (() => {
+                const context = models.mine.getLineContent(16);
+                window.mergeContextLines = {};
+                for (const side of ['mine','base','theirs','result']) {
+                    const model = models[side];
+                    const offset = model.getValue().indexOf(context);
+                    if (offset < 0) return false;
+                    const line = model.getPositionAt(offset).lineNumber;
+                    mergeContextLines[side] = line;
+                    editors[side].revealLineInCenter(line, monaco.editor.ScrollType.Immediate);
+                }
+                return context.length >= 300;
+            })()
+            """));
+        PumpUntil(() => Script(browser, """
+            !sourceLayoutChanging && document.fonts.status === 'loaded' &&
+            Object.entries(editors).every(([side,e]) => isEditorVisible(side) &&
+                e.getVisibleRanges().some(r => r.startLineNumber <= mergeContextLines[side] && r.endLineNumber >= mergeContextLines[side]) &&
+                e.getScrollWidth() >= e.getLayoutInfo().contentWidth + 200)
+            """) == "true");
         Script(browser, "editors.mine.setScrollLeft(200)"); Settle(browser);
+        AssertHorizontalPosition(browser, true);
         Script(browser, "window.mergeToggleBefore={editor:editors.result,model:models.result,alternative:models.result.getAlternativeVersionId(),selection:JSON.stringify(editors.result.getSelection()),top:editors.result.getScrollTop(),left:editors.result.getScrollLeft()}");
         var sourcePositions = Script(browser, "['mine','theirs'].map(side=>[editors[side].getScrollTop(),editors[side].getScrollLeft()])");
         ToggleBase(browser, false);
+        AssertHorizontalPosition(browser, false);
+        Assert.Equal(sourcePositions, Script(browser, "['mine','theirs'].map(side=>[editors[side].getScrollTop(),editors[side].getScrollLeft()])"));
         ToggleBase(browser, true);
+        AssertHorizontalPosition(browser, true);
         Assert.Equal(version, owner.Session.Version);
         Assert.Equal(text, owner.Session.ResultText);
         Assert.Equal(selected, owner.SelectedBlock);
@@ -464,6 +603,18 @@ public sealed class TextMergeRuntimeTests
         Assert.Equal(sourcePositions, Script(browser, "['mine','theirs'].map(side=>[editors[side].getScrollTop(),editors[side].getScrollLeft()])"));
         Assert.Equal("true", Script(browser, "mergeToggleBefore.editor===editors.result&&mergeToggleBefore.model===models.result&&mergeToggleBefore.alternative===models.result.getAlternativeVersionId()&&mergeToggleBefore.selection===JSON.stringify(editors.result.getSelection())&&mergeToggleBefore.top===editors.result.getScrollTop()&&mergeToggleBefore.left===editors.result.getScrollLeft()"));
         Script(browser, "editors.mine.setScrollLeft(0)");
+    }
+
+    private static void AssertHorizontalPosition(WebView2 browser, bool showBase)
+    {
+        Assert.Equal(showBase ? "true" : "false", Script(browser, "isEditorVisible('base')"));
+        // Monaco updates the width of a newly visible editor asynchronously.
+        PumpUntil(() => Script(browser, """
+            Object.entries(editors).every(([side,e]) =>
+                !isEditorVisible(side) || e.getScrollWidth() >= e.getLayoutInfo().contentWidth + 200)
+            """) == "true");
+        Assert.Equal(showBase ? "[200,200,200,200]" : "[200,200,200]", Script(browser,
+            "['mine','base','theirs','result'].filter(isEditorVisible).map(side=>editors[side].getScrollLeft())"));
     }
 
     private static void AssertReopenedPreference(TextMergeSession session, IThemeService theme, ResourceDictionary resources, string path, bool shown)
